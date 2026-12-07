@@ -1,0 +1,60 @@
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("runraft", Path(__file__).resolve().parents[1] / "scripts/runraft.py")
+rr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rr)
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.session = {"id": "a" * 32, "run_id": 123, "repo": "owner/fork"}
+        self.endpoint = {"session": self.session["id"], "run_id": "123", "host": "bore.pub",
+                         "user": "runner", "port": 12345, "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"}
+
+    def test_metadata(self):
+        rr.validate_metadata(self.endpoint, self.session)
+
+    def test_reject_wrong_endpoint(self):
+        for key, value in (("session", "wrong"), ("run_id", "456"), ("host", "bad.example"),
+                           ("user", "root"), ("port", 0), ("port", "123"), ("host_key", "ssh-rsa AAA"),
+                           ("host_key", "ssh-ed25519 AAA\nextra")):
+            with self.subTest(key=key):
+                with self.assertRaises(RuntimeError):
+                    rr.validate_metadata(dict(self.endpoint, **{key: value}), self.session)
+
+    def test_generate_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            with patch.object(rr, "STATE", path):
+                rr.configure(self.endpoint, self.session)
+            config = (path / "ssh_config").read_text()
+            self.assertIn("StrictHostKeyChecking yes", config)
+            self.assertIn("HostKeyAlias runraft-" + self.session["id"], config)
+            self.assertIn("Port 12345", config)
+            self.assertIn(self.endpoint["host_key"], (path / "known_hosts").read_text())
+            host = json.loads((path / "inventory.json").read_text())["all"]["hosts"]["runraft"]
+            self.assertTrue(host["ansible_become"])
+            self.assertEqual(host["ansible_host"], "runraft")
+
+    def test_origin_https_and_ssh(self):
+        for origin in ("https://github.com/owner/fork.git", "git@github.com:owner/fork.git"):
+            with patch.object(rr, "run", return_value=origin):
+                self.assertEqual(rr.repo_name(), "owner/fork")
+
+    def test_find_only_matching_run(self):
+        response = json.dumps([{"databaseId": 1, "displayTitle": "unrelated"},
+                               {"databaseId": 2, "displayTitle": "RunRaft " + self.session["id"]}])
+        session = dict(self.session)
+        del session["run_id"]
+        with patch.object(rr, "gh", return_value=response), patch.object(rr, "save_session"):
+            self.assertEqual(rr.find_run(session), 2)
+            self.assertEqual(session["run_id"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
