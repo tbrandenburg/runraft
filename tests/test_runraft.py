@@ -44,7 +44,7 @@ class SessionTests(unittest.TestCase):
     def test_serveo_configuration(self):
         relay_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"
         endpoint = dict(self.endpoint, transport="serveo", host="runraft-" + self.session["id"],
-                        port=22, relay_key=relay_key)
+                        port=22, relay_key=relay_key, relay_port=443)
         with self.assertRaises(RuntimeError):
             rr.validate_metadata(endpoint, self.session)
         with tempfile.TemporaryDirectory() as directory:

@@ -90,6 +90,8 @@ def validate_metadata(data, session):
     elif transport == "serveo":
         if data.get("host") != "runraft-" + session["id"] or data.get("port") != 22:
             raise RuntimeError("Unexpected Serveo endpoint.")
+        if type(data.get("relay_port")) is not int or data["relay_port"] not in (22, 443):
+            raise RuntimeError("Unexpected Serveo relay port.")
         relay_key = data.get("relay_key", "")
         if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", relay_key):
             raise RuntimeError("Invalid relay host key.")
@@ -127,9 +129,11 @@ def configure(data, session):
     ]
     if data.get("transport") == "serveo":
         lines.insert(1, "  ProxyJump runraft-relay")
-        (STATE / "relay_known_hosts").write_text("[serveo.net]:443 " + data["relay_key"] + "\n")
+        relay_port = data["relay_port"]
+        relay_name = "serveo.net" if relay_port == 22 else "[serveo.net]:443"
+        (STATE / "relay_known_hosts").write_text(relay_name + " " + data["relay_key"] + "\n")
         lines.extend([
-            "Host runraft-relay", "  HostName serveo.net", "  Port 443",
+            "Host runraft-relay", "  HostName serveo.net", "  Port " + str(relay_port),
             "  User runraft", "  BatchMode yes", "  PreferredAuthentications none",
             "  PubkeyAuthentication no", "  IdentityAgent none",
             "  StrictHostKeyChecking yes", "  GlobalKnownHostsFile /dev/null",
