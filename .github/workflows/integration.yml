@@ -14,7 +14,7 @@ concurrency:
 jobs:
   controller:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: write
@@ -57,11 +57,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash tests/isolation.sh
 
+      - name: Validate five named instances and combined Ansible inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/multi.sh
+
       - name: Cancel target even if a test failed
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if test -f .runraft/session.json; then
-            task down
-          fi
+          task down ALL=true

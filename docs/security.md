@@ -51,6 +51,9 @@ service is not guaranteed. Avoid sensitive data and production credentials
 on disposable CI infrastructure. Use a private repository if logs and
 metadata must be restricted, subject to billing and quotas.
 
-Never share .runraft/ or private keys. End a session with task down;
+Never share .runraft/ or private keys. Named sessions have independent
+keys, pins, and control sockets; the verified local transport is shared.
+End a named session with task down NAME=name or explicitly stop all with
+task down ALL=true;
 start a new one if you suspect exposure. Report security issues without
 posting keys or sensitive logs publicly.

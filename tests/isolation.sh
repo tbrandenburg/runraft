@@ -6,7 +6,7 @@ origin=$(git remote get-url origin)
 cleanup() {
   local failed=0
   for checkout in a b; do
-    if test -f "$scratch/$checkout/.runraft/session.json"; then
+    if test -f "$scratch/$checkout/.runraft/instances/runraft/session.json"; then
       (cd "$scratch/$checkout" && task down) || failed=1
     fi
   done
@@ -26,7 +26,7 @@ import json
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
-a, b = [root / n / ".runraft" for n in ("a", "b")]
+a, b = [root / n / ".runraft" / "instances" / "runraft" for n in ("a", "b")]
 metadata = [json.loads((d / "endpoint.json").read_text()) for d in (a, b)]
 for field in ("session", "run_id", "host", "host_key"):
     assert metadata[0][field] != metadata[1][field], f"Shared {field}"
@@ -43,11 +43,11 @@ print("Distinct run IDs, endpoint identities, host keys and controller keys veri
 PY
 marker="/tmp/runraft-isolation-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 for checkout in a b; do
-  config="$scratch/$checkout/.runraft/ssh_config"
+  config="$scratch/$checkout/.runraft/instances/runraft/ssh_config"
   ssh -n -F "$config" runraft "test ! -e '$marker' && printf '%s' '$checkout' > '$marker'" </dev/null
 done
 for checkout in a b; do
-  state="$scratch/$checkout/.runraft"
+  state="$scratch/$checkout/.runraft/instances/runraft"
   test "$(ssh -n -F "$state/ssh_config" runraft cat "$marker" </dev/null)" = "$checkout"
   if timeout 35s ssh -n -F "$state/cross_config" runraft true </dev/null >"$scratch/$checkout.denied" 2>&1; then
     echo "Cross-session SSH access unexpectedly succeeded"; exit 1

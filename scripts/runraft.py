@@ -20,6 +20,8 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / ".runraft"
 SESSION = STATE / "session.json"
+INSTANCE_NAME = "runraft"
+TRANSPORT = None
 WORKFLOW = "remote.yml"
 IROH_VERSION = "0.2.12"
 IROH_ASSETS = {
@@ -28,6 +30,13 @@ IROH_ASSETS = {
     ("Darwin", "arm64"): ("iroh-ssh.macos", "064094cd96d51d1dfedecec37d01138dc521c69739ddc19b66367a7e318bca4a"),
 }
 
+
+
+def validate_name(name):
+    if (not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", name)
+            or name in {"all", "ungrouped", "localhost"}):
+        raise ValueError("NAME must be 1–32 lowercase letters, digits or hyphens, starting with a letter; all, ungrouped and localhost are reserved.")
+    return name
 
 
 def iroh_asset(system, machine):
@@ -211,10 +220,10 @@ def configure(data, session):
         "  ConnectTimeout 25", "  ServerAliveInterval 20", "  ServerAliveCountMax 3",
         "  HostKeyAlgorithms ssh-ed25519", ""
     ]
-    proxy = shlex.quote(str(STATE / "iroh-ssh")).replace("%", "%%")
+    proxy = shlex.quote(str(TRANSPORT or STATE / "iroh-ssh")).replace("%", "%%")
     lines.insert(1, "  ProxyCommand " + proxy + " proxy %h")
     config.write_text("\n".join(lines))
-    inventory = {"all": {"hosts": {"runraft": {
+    inventory = {"all": {"hosts": {INSTANCE_NAME: {
         "ansible_host": "runraft", "ansible_user": "runner",
         "ansible_connection": "ssh", "ansible_become": True,
         # Reuse connections across Ansible modules. A session-specific socket
@@ -291,8 +300,8 @@ def wait_ready(session):
                     if probe_ssh():
                         ready.touch(mode=0o600)
                         print("Ready:", info["url"])
-                        print("Connect: task ssh")
-                        print("Stop:    task down")
+                        print("Connect: task ssh NAME=" + INSTANCE_NAME)
+                        print("Stop:    task down NAME=" + INSTANCE_NAME)
                         return
                     if view(session)["status"] == "completed":
                         raise RuntimeError("Target ended during SSH readiness check.")
@@ -338,7 +347,8 @@ def up(minutes):
                "transport": "iroh", "minutes": minutes}
     STATE.mkdir(mode=0o700)
     try:
-        install_iroh(STATE / "iroh-ssh")
+        if TRANSPORT is None:
+            install_iroh(STATE / "iroh-ssh")
         run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "runraft-" + session["id"],
             "-f", str(STATE / "id_ed25519"))
         public_key = (STATE / "id_ed25519.pub").read_text().strip()
@@ -377,7 +387,7 @@ def status():
         print("Next:       task down")
     elif (STATE / "ready").is_file() and probe_ssh():
         print("State:      ready (SSH verified)")
-        print("Connect:    task ssh")
+        print("Connect:    task ssh NAME=" + INSTANCE_NAME)
     else:
         print("State:      " + info["status"] + " (SSH not verified)")
         print("Next:       task up to reconnect")
@@ -423,11 +433,21 @@ def down():
 
 
 def main():
+    global STATE, SESSION, INSTANCE_NAME, TRANSPORT
     os.umask(0o077)
     parser = argparse.ArgumentParser()
+    parser.add_argument("--instance", help=argparse.SUPPRESS)
     parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args()
+    if ns.instance is not None:
+        INSTANCE_NAME = validate_name(ns.instance)
+        parent = ROOT / ".runraft"
+        require_private(parent, directory=True)
+        require_private(parent / "instances", directory=True)
+        STATE = parent / "instances" / INSTANCE_NAME
+        SESSION = STATE / "session.json"
+        TRANSPORT = parent / "iroh-ssh"
     if ns.command != "install-iroh":
         audit_state()
     if ns.command == "up":

@@ -19,7 +19,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     duration = args.minutes * 60
     ticks = duration // 5
-    command = ["ssh", "-n", "-F", ".runraft/ssh_config", "runraft"]
+    command = ["ssh", "-n", "-F", ".runraft/instances/runraft/ssh_config", "runraft"]
     remote = ("import time\nfor i in range(" + str(ticks) +
               "):\n print(i, flush=True)\n time.sleep(5)\nprint('COMPLETE', flush=True)")
     report = {"requested_seconds": duration, "fresh_connections": [],

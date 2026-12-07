@@ -7,37 +7,50 @@ tasks:
       - task --list
 
   up:
-    desc: Start or reconnect to your runner (TIMEOUT=60)
+    desc: Start or reconnect (NAME, COUNT=1, TIMEOUT=60)
     env:
+      RUNRAFT_NAME: '{{.NAME | default ""}}'
+      RUNRAFT_COUNT: '{{.COUNT | default "1"}}'
       RUNRAFT_TIMEOUT: '{{.TIMEOUT | default "60"}}'
     cmds:
-      - python3 scripts/runraft.py up "$RUNRAFT_TIMEOUT"
+      - python3 scripts/instances.py --name "$RUNRAFT_NAME" --count "$RUNRAFT_COUNT" --timeout "$RUNRAFT_TIMEOUT" up
 
   ssh:
-    desc: Open an interactive SSH shell
+    desc: Open an interactive shell (NAME=runraft)
     interactive: true
+    env:
+      RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/runraft.py ssh
+      - python3 scripts/instances.py --name "$RUNRAFT_NAME" ssh
 
   exec:
-    desc: Run a remote command (task exec -- uname -a)
+    desc: Execute remotely (NAME=runraft, task exec -- uname -a)
+    env:
+      RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/runraft.py exec {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
+      - python3 scripts/instances.py --name "$RUNRAFT_NAME" exec {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
 
   inventory:
-    desc: Print the Ansible inventory path
+    desc: Print combined or selected Ansible inventory (NAME optional)
+    env:
+      RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/runraft.py inventory
+      - python3 scripts/instances.py --name "$RUNRAFT_NAME" inventory
 
   status:
-    desc: Show session status and check SSH connectivity
+    desc: Show all or selected instance status (NAME optional)
+    env:
+      RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/runraft.py status
+      - python3 scripts/instances.py --name "$RUNRAFT_NAME" status
 
   down:
-    desc: Stop the runner and remove local session state
+    desc: Stop an instance (NAME=runraft) or all (ALL=true)
+    env:
+      RUNRAFT_NAME: '{{.NAME | default ""}}'
+      RUNRAFT_ALL: '{{.ALL | default "false"}}'
     cmds:
-      - python3 scripts/runraft.py down
+      - python3 scripts/instances.py --name "$RUNRAFT_NAME" --all "$RUNRAFT_ALL" down
 
   # Maintainer tasks (not listed in the everyday interface).
   release:
@@ -54,4 +67,5 @@ tasks:
       - bash -n scripts/supervise.sh
       - bash -n tests/integration.sh
       - bash -n tests/isolation.sh
+      - bash -n tests/multi.sh
       - bash tests/cli.sh

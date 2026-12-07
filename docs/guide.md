@@ -39,10 +39,43 @@ changes to that branch before using them remotely.
 | `task down` | Request cancellation, confirm termination and remove local state |
 
 The default lifetime is 60 minutes; set `TIMEOUT` to 5–360 minutes for a new
-session. The time limit includes provisioning. Only one session per checkout
-is supported. A repeated up does not extend the lifetime or allocate a new VM.
-For an ended session, use down and then up. Repeating down when no session
-exists is safe.
+session. The time limit includes provisioning. A repeated up for the same
+name does not extend the lifetime or allocate a new VM. For an ended session,
+use down and then up. Repeating down when no session exists is safe.
+
+### Named instances and groups
+
+- `task up NAME=db` creates or reconnects to db. No name means runraft.
+- `task up COUNT=5` selects node-1 through node-5.
+- `task up NAME=worker COUNT=3` selects worker-1 through worker-3.
+- `task ssh NAME=db`, `task exec NAME=db -- hostname`, and
+  `task down NAME=db` target only db.
+- `task status` checks all tracked sessions; NAME selects one.
+- `task inventory` generates a combined inventory from locally last-ready
+  sessions; NAME selects one. Check live status before using an older
+  inventory, and regenerate after lifecycle changes.
+- `task down ALL=true` explicitly cancels every tracked instance in this
+  checkout. Plain down targets only runraft. NAME and ALL cannot be combined.
+
+The initial cap is five tracked instances per checkout, including ended
+or partially provisioned sessions; this is a local guardrail, not an
+account quota or an availability guarantee. Provisioning is parallel and
+each VM has its own lifetime, public/private key, host pin and run ID.
+A smaller COUNT does not scale down: only explicit down removes instances.
+If a batch partially fails, the command returns nonzero and keeps both
+successful and unresolved session state. Inspect status and retry the
+same names or cancel them explicitly. A checkout-level lock serializes
+lifecycle and inventory changes. Interactive shells do not hold the lock.
+
+State lives under `.runraft/instances/<name>/`; the verified Iroh binary
+and combined inventory are shared locally. The empty private project
+directory and verified binary may remain after the final down; no active
+session credentials remain if cancellation is confirmed.
+
+**Upgrade:** stop all active sessions before updating from the earlier
+single-session layout. Old local session files are rejected, not silently
+migrated or erased. If already upgraded with a live old session, return
+to the previous checked-out revision, run task down, then upgrade.
 
 ```sh
 task up TIMEOUT=120
@@ -55,7 +88,7 @@ task down
 To use Ansible, install it on the controller, then run
 `ansible -i "$(task inventory)" all -m ping` or
 `ansible-playbook -i "$(task inventory)" site.yml`. Direct SSH and SCP use
-`-F .runraft/ssh_config` and the alias `runraft`.
+`-F .runraft/instances/runraft/ssh_config` and the alias `runraft`.
 
 ## Security and transport
 
@@ -82,7 +115,7 @@ identity. A crash may interrupt active SSH streams; commands are never replayed
 automatically. If OpenSSH dies, identity cannot be preserved, or the recovery
 budget is exhausted, the session ends.
 
-Iroh is the only supported transport in v0.1.0. Other transports were
+Iroh is the only supported transport. Other transports were
 investigated but removed from the runtime; see the historical RCA.
 
 Ansible reuses a short-lived, session-specific OpenSSH control connection.

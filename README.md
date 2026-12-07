@@ -27,7 +27,7 @@ RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment fo
 - **Fork and run.** Your existing GitHub account is enough; no third-party registration or manually configured repository secrets.
 - **Real SSH.** Remote commands, file transfer and passwordless sudo on the target.
 - **No tunnel setup.** Iroh is the only transport and is installed automatically, with a pinned SHA-256 checksum.
-- **Disposable by design.** One runner per checkout, with a bounded lifetime and explicit cleanup.
+- **Disposable by design.** Up to five named runners per checkout, each with a bounded lifetime and explicit cleanup (five-runner validation is a release gate).
 
 ## Quick start
 
@@ -74,6 +74,26 @@ The default session is 60 minutes. For a new session with a longer lifetime, use
 
 Run `task` to see these six commands. Repeat `task up` to reconnect without allocating another VM; repeat `task down` safely. For an expired session, run `task down` before starting a new one.
 
+## Multiple instances
+
+```sh
+task up NAME=web
+task up NAME=db
+task ssh NAME=db
+task down NAME=db
+
+task up NAME=worker COUNT=3
+task status
+ansible -i "$(task inventory)" all -m ping
+task down ALL=true
+```
+
+`COUNT=5` without a name creates `node-1` through `node-5`.
+Without a selector, shell, exec and down target the default `runraft`
+instance; status and inventory cover all tracked/last-ready instances.
+Batch up reuses matching names; it does not delete extra instances.
+See the [user guide](docs/guide.md) for limits and partial-failure behavior.
+
 ## Ansible
 
 No custom Ansible plugin is required. Install [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/intro_installation.html) on your controller and use the generated inventory with your existing playbooks.
@@ -88,8 +108,8 @@ task down
 You can also use native tools directly with the generated SSH configuration:
 
 ```sh
-ssh -F .runraft/ssh_config runraft
-scp -F .runraft/ssh_config ./file runraft:/tmp/
+ssh -F .runraft/instances/runraft/ssh_config runraft
+scp -F .runraft/instances/runraft/ssh_config ./file runraft:/tmp/
 ```
 
 ## How it works

@@ -105,3 +105,5 @@ Only a maintainer with GitHub release and tag-push permissions can publish.
 The security regression now also checks private local modes, denied forwarding, TTY access and mutual key rejection between two simultaneous independent sessions. See [security model](security.md) for scope and limitations.
 
 Controller recovery RCA: [Nonblocking stdin after interrupted SSH](rca/2026-12-07-controller-stdin.md). The corrective regression checks descriptor isolation and preserved piped input.
+
+The [descriptor correction integration run](https://github.com/tbrandenburg/runraft/actions/runs/47924145097) passed all three lifecycles, post-fault Ansible, every blocking-state assertion and two-session isolation. The new multi-instance regression adds five parallel targets, a combined inventory, native Ansible ping, distinct session and filesystem identity, selected cleanup and explicit bulk cleanup. The five-instance cap remains provisional until this live regression passes.
