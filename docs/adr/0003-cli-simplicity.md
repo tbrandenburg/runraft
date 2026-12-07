@@ -17,3 +17,12 @@ path. Legacy Ansible wrappers must fail if inventory generation fails.
 Acceptance: six visible targets, no-state status/down, existing-session up
 without dispatch, literal remote argument handling, ordinary Ansible using
 task inventory, and repeated cross-runner lifecycle/security/recovery tests.
+
+## Regression test correction
+
+An earlier repeatability run (47910684659) reached authenticated SSH and
+remote uname but failed immediately at the old machine-ID assertion. Cloud
+image IDs need not be unique, and the failed assertion did not print the IDs,
+so the exact comparison result is not known. Use two independent random
+filesystem markers instead. Verify the target marker persists across repeated
+up and transport restart; verify each runner cannot see the other's marker.

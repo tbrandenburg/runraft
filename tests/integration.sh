@@ -5,18 +5,23 @@ task up TIMEOUT=8
 task status
 task health
 task exec -- uname -a
-controller_id=$(cat /etc/machine-id)
-target_id=$(ssh -F .runraft/ssh_config runraft cat /etc/machine-id)
-test -n "$target_id"
-test "$controller_id" != "$target_id"
-echo "Verified distinct controller and target machines"
+# Cloud images may share /etc/machine-id. Verify independent writable state
+# using a controller-created random marker and a target-created random marker.
+scratch=$(mktemp -d)
+marker="/tmp/runraft-isolation-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+trap 'rm -rf "$scratch"; rm -f "$marker.controller"' EXIT
+printf 'controller\n' > "$marker.controller"
+ssh -F .runraft/ssh_config runraft "test ! -e '$marker.controller' && printf 'target\\n' > '$marker.target'"
+test ! -e "$marker.target"
+test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
+echo "Verified independent controller and target filesystems"
 test "$(ssh -F .runraft/ssh_config runraft sudo -n id -u)" = 0
 task ansible -- -m ping
 task ansible -- -m command -a 'id -u'
 session_before=$(cat .runraft/session.json)
 task up TIMEOUT=8
 test "$(cat .runraft/session.json)" = "$session_before"
-test "$(ssh -F .runraft/ssh_config runraft cat /etc/machine-id)" = "$target_id"
+test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
 echo "REUSE_PASS: repeated up kept the same VM and session"
 test "$(task exec -- printf '%s' 'hello world')" = 'hello world'
 test "$(task exec -- printf '%s' '$(not-a-command)')" = '$(not-a-command)'
@@ -24,8 +29,6 @@ echo "ARGUMENTS_PASS: spaces and shell metacharacters preserved"
 ansible -i "$(task inventory)" all -m ping
 
 # Negative controls: use an otherwise identical config but a wrong key.
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/wrong"
 python3 - "$scratch" <<'PY'
 from pathlib import Path
@@ -86,12 +89,13 @@ if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
     sleep 3
   done
   [[ "$recovered" == true ]]
-  test "$(ssh -F .runraft/ssh_config runraft cat /etc/machine-id)" = "$target_id"
+  test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
   task up
   cmp "$scratch/endpoint.json" .runraft/endpoint.json
   task ansible -- -m ping
   echo "RECOVERY_PASS: same VM, endpoint and SSH host key; Iroh PID changed"
 fi
+ssh -F .runraft/ssh_config runraft rm -f "$marker.target"
 task down
 test ! -e .runraft
 task down
