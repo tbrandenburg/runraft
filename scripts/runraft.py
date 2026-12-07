@@ -106,6 +106,7 @@ def configure(data, session):
     inventory = {"all": {"hosts": {"runraft": {
         "ansible_host": "runraft", "ansible_user": "runner",
         "ansible_connection": "ssh", "ansible_become": True,
+        "ansible_ssh_args": "-o ControlMaster=no -o ControlPath=none",
         "ansible_python_interpreter": "/usr/bin/python3",
         "ansible_ssh_common_args": "-F " + shlex.quote(str(config))
     }}}}
@@ -157,6 +158,11 @@ def up(minutes):
     if details["viewerPermission"] not in ("ADMIN", "MAINTAIN", "WRITE"):
         raise RuntimeError("Fork RunRaft and clone your fork; workflow dispatch requires write access.")
     ref = details["defaultBranchRef"]["name"]
+    # New forks may have workflows disabled by default.
+    workflow = json.loads(gh("api", "repos/" + details["nameWithOwner"] +
+                             "/actions/workflows/" + WORKFLOW))
+    if workflow["state"] != "active":
+        gh("workflow", "enable", WORKFLOW, "-R", details["nameWithOwner"])
     session = {"id": uuid.uuid4().hex, "repo": details["nameWithOwner"], "ref": ref}
     STATE.mkdir(mode=0o700)
     save_session(session)
