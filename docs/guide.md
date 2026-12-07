@@ -69,7 +69,10 @@ inventory. Iroh is checksum-verified on both ends.
 The git-ignored `.runraft/` contains the private controller key and session
 state. Never share it. Public repositories may expose endpoint metadata;
 authorization comes from SSH public-key authentication and strict host-key
-verification, not secrecy of the endpoint. The runner user has passwordless
+verification, not secrecy of the endpoint. SSH forwarding is disabled by
+server policy and the authorized-key restrictions; interactive TTY, SFTP and
+Ansible remain supported. Public failure logs contain only stage-level
+messages, not raw SSH or Iroh diagnostics. See [security model](security.md). The runner user has passwordless
 sudo. Use trusted code and avoid placing sensitive data or production
 credentials on the disposable VM.
 

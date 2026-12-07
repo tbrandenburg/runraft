@@ -8,8 +8,9 @@ mkdir -p "$dir"
 [[ "$PUBLIC_KEY" != *$'\n'* && "$PUBLIC_KEY" != *$'\r'* ]]
 read -r key_type key_blob _ <<< "$PUBLIC_KEY"
 [[ "$key_type" == ssh-ed25519 && "$key_blob" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
-printf '%s %s\n' "$key_type" "$key_blob" > "$dir/authorized_keys"
-ssh-keygen -l -f "$dir/authorized_keys" >/dev/null
+printf 'restrict,pty %s %s\n' "$key_type" "$key_blob" > "$dir/authorized_keys"
+printf '%s %s\n' "$key_type" "$key_blob" > "$dir/controller.pub"
+ssh-keygen -l -f "$dir/controller.pub" >/dev/null
 test "$(id -un)" = runner
 
 if ! test -x /usr/sbin/sshd; then
@@ -34,13 +35,18 @@ PermitEmptyPasswords no
 UsePAM yes
 AllowAgentForwarding no
 X11Forwarding no
-AllowTcpForwarding yes
+DisableForwarding yes
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+PermitTunnel no
+PermitUserEnvironment no
+LogLevel ERROR
 Subsystem sftp internal-sftp
 EOF
 sudo install -d -m 0755 /run/sshd
 sudo /usr/sbin/sshd -t -f "$dir/sshd_config"
 sudo /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
-ssh-keyscan -T 5 -p 22222 -t ed25519 127.0.0.1 > "$dir/local_host_scan" 2>&1 || { cat "$dir/local_host_scan"; sudo cat "$dir/sshd.log"; exit 1; }
+ssh-keyscan -T 5 -p 22222 -t ed25519 127.0.0.1 > "$dir/local_host_scan" 2>&1 || { echo "Local OpenSSH handshake failed" >&2; exit 1; }
 echo "Local OpenSSH handshake verified."
 
 python3 scripts/runraft.py install-iroh "$dir/iroh-ssh"
@@ -59,6 +65,5 @@ data = {"session": os.environ["SESSION_ID"], "run_id": os.environ["GITHUB_RUN_ID
         "port": 22,
         "user": "runner", "host_key": key}
 (directory / "endpoint.json").write_text(json.dumps(data) + "\n")
-print("SSH endpoint:", data["transport"], data["host"], data["port"])
-print("Host public key:", key)
+print("Endpoint metadata prepared.")
 PY

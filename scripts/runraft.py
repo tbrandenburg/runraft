@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -99,6 +100,33 @@ def gh_read(*args):
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
+
+
+def require_private(path, directory=False):
+    """Refuse symlinks, foreign owners and group/world-accessible state."""
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError("Unsafe local permissions or file type: " + str(path) +
+                           ". Session files must be owned by you and private.")
+
+
+def audit_state():
+    try:
+        require_private(STATE, directory=True)
+    except FileNotFoundError:
+        return
+    for entry in STATE.iterdir():
+        require_private(entry, directory=entry.is_dir())
+
+
+def control_directory():
+    # Keep sockets outside long checkout paths and separate from user Ansible
+    # defaults. Existing unsafe directories are rejected, not modified.
+    path = Path.home() / ".runraft-cp"
+    path.mkdir(mode=0o700, exist_ok=True)
+    require_private(path, directory=True)
+    return path
 
 
 def read_session():
@@ -192,6 +220,7 @@ def configure(data, session):
         # Reuse connections across Ansible modules. A session-specific socket
         # prevents accidentally sharing a master with another checkout or VM.
         "ansible_ssh_args": "-o ControlMaster=auto -o ControlPersist=60s",
+        "ansible_control_path_dir": str(Path.home() / ".runraft-cp"),
         "ansible_control_path": "%(directory)s/runraft-" + session["id"],
         "ansible_ssh_timeout": 45,
         "ansible_python_interpreter": "/usr/bin/python3",
@@ -373,6 +402,17 @@ def down():
             time.sleep(2)
         else:
             raise RuntimeError("Cancellation requested, not yet confirmed. Retry task down.")
+    # Close only this session's local Ansible master, if it still exists.
+    # A missing socket or an already-dead connection is harmless.
+    socket = Path.home() / ".runraft-cp" / ("runraft-" + session["id"])
+    try:
+        if socket.is_socket():
+            require_private(socket.parent, directory=True)
+            subprocess.run(["ssh", "-F", str(STATE / "ssh_config"), "-S", str(socket),
+                            "-O", "exit", "runraft"], timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        print("Local SSH master cleanup could not be confirmed.", file=sys.stderr)
     shutil.rmtree(STATE)
     print("Runner stopped; local session removed.")
 
@@ -383,6 +423,8 @@ def main():
     parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args()
+    if ns.command != "install-iroh":
+        audit_state()
     if ns.command == "up":
         up(int(ns.args[0]) if ns.args else 60)
     elif ns.command == "install-iroh":
@@ -397,6 +439,7 @@ def main():
         path = STATE / "inventory.json"
         if not path.is_file() or not (STATE / "ready").is_file():
             raise RuntimeError("No ready inventory. Run task up.")
+        control_directory()
         print(path)
     else:
         config = STATE / "ssh_config"

@@ -32,7 +32,7 @@ python3 - <<'PY'
 import json
 from pathlib import Path
 session = json.loads(Path(".runraft/session.json").read_text())
-socket = Path.home() / ".ansible/cp" / ("runraft-" + session["id"])
+socket = Path.home() / ".runraft-cp" / ("runraft-" + session["id"])
 assert socket.is_socket(), f"Ansible control socket not found: {socket}"
 print("MULTIPLEX_PASS: session-specific SSH master exists")
 PY
@@ -63,6 +63,31 @@ if timeout 40s ssh -F "$scratch/bad_host_config" runraft true >"$scratch/host.lo
 fi
 grep -Ei 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$scratch/host.log"
 echo "Wrong key and wrong host key both rejected"
+
+# A real TTY is still allowed, but forwarding is not.
+timeout 35s ssh -tt -F .runraft/ssh_config runraft 'test -t 0' >/dev/null
+if timeout 35s ssh -F .runraft/ssh_config -o ExitOnForwardFailure=yes -N \
+    -R 127.0.0.1:0:127.0.0.1:22 runraft >"$scratch/forward.log" 2>&1; then
+  echo "Unexpected remote forwarding success"; exit 1
+fi
+grep -qi 'remote port forwarding failed' "$scratch/forward.log"
+# Direct-tcpip is the channel behind local and dynamic forwarding.
+if timeout 35s ssh -F .runraft/ssh_config -W 127.0.0.1:22222 runraft \
+    >"$scratch/direct.log" 2>&1; then
+  echo "Unexpected direct forwarding success"; exit 1
+fi
+grep -qi 'administratively prohibited' "$scratch/direct.log"
+echo "FORWARDING_PASS: PTY works; remote and direct forwarding denied"
+
+# Fail closed when local session files are exposed.
+chmod 644 .runraft/ssh_config
+if task inventory >"$scratch/mode.log" 2>&1; then
+  echo "Unsafe state unexpectedly accepted"; exit 1
+fi
+grep -q 'Unsafe local permissions' "$scratch/mode.log"
+chmod 600 .runraft/ssh_config
+task inventory >/dev/null
+echo "PERMISSIONS_PASS: private state enforced"
 
 # Exercise session resume without replacing the original pin.
 rm .runraft/ready

@@ -53,4 +53,5 @@ tasks:
       - bash -n scripts/iroh-start.sh
       - bash -n scripts/supervise.sh
       - bash -n tests/integration.sh
+      - bash -n tests/isolation.sh
       - bash tests/cli.sh

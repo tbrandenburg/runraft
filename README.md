@@ -104,7 +104,7 @@ flowchart LR
     C <-->|"SSH over Iroh"| R
 ```
 
-RunRaft generates a session-specific SSH key, dispatches the workflow and retrieves the endpoint and public host key through a GitHub Actions artifact. OpenSSH verifies the target host key and uses Iroh as its transport. Private controller keys stay local in the git-ignored `.runraft/` directory.
+RunRaft generates a session-specific SSH key, dispatches the workflow and retrieves the endpoint and public host key through a GitHub Actions artifact. OpenSSH verifies the target host key and uses Iroh as its transport. Private controller keys stay local in the git-ignored `.runraft/` directory. Only the session's SSH key is authorized; shell commands and files are not automatically published. SSH forwarding is disabled. Public repositories expose workflow metadata and logs, not private VM access. See the [security model](docs/security.md).
 
 ## Status and limits
 

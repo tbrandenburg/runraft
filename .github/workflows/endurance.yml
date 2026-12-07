@@ -13,7 +13,8 @@ on:
     paths:
       - '.github/workflows/endurance.yml'
       - 'tests/soak.py'
-      - 'scripts/release.py'
+      - 'scripts/**'
+      - '.github/workflows/remote.yml'
 
 permissions:
   contents: read

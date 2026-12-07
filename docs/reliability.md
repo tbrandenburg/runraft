@@ -101,3 +101,5 @@ tag on an already tagged commit. If tag creation succeeded but publication
 failed, follow the printed recovery instruction instead of bumping again.
 
 Only a maintainer with GitHub release and tag-push permissions can publish.
+
+The security regression now also checks private local modes, denied forwarding, TTY access and mutual key rejection between two simultaneous independent sessions. See [security model](security.md) for scope and limitations.

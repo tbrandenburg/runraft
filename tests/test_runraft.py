@@ -46,6 +46,38 @@ class SessionTests(unittest.TestCase):
             self.assertIn("ControlMaster=auto", host["ansible_ssh_args"])
             self.assertIn(self.session["id"], host["ansible_control_path"])
             self.assertEqual(host["ansible_ssh_timeout"], 45)
+            self.assertEqual(host["ansible_control_path_dir"], str(Path.home() / ".runraft-cp"))
+
+    def test_private_state_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state"
+            state.mkdir(mode=0o700)
+            with patch.object(rr, "STATE", state):
+                rr.audit_state()
+                key = state / "id_ed25519"
+                key.write_text("test-only")
+                key.chmod(0o600)
+                rr.audit_state()
+                key.chmod(0o644)
+                with self.assertRaises(RuntimeError):
+                    rr.audit_state()
+                key.unlink()
+                key.symlink_to("/dev/null")
+                with self.assertRaises(RuntimeError):
+                    rr.audit_state()
+                key.unlink()
+                state.chmod(0o755)
+                with self.assertRaises(RuntimeError):
+                    rr.audit_state()
+
+    def test_private_control_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(rr.Path, "home", return_value=Path(directory)):
+                path = rr.control_directory()
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+                path.chmod(0o755)
+                with self.assertRaises(RuntimeError):
+                    rr.control_directory()
 
     def test_empty_status_and_down_are_safe(self):
         with tempfile.TemporaryDirectory() as directory:

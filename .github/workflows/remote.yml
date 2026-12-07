@@ -100,9 +100,6 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: bash scripts/supervise.sh
 
-      - name: Report bootstrap or recovery failure
+      - name: Report failure without publishing session-local logs
         if: failure()
-        run: |
-          for log in "$RUNNER_TEMP/runraft/"{iroh,sshd}.log; do
-            if test -f "$log"; then sudo tail -n 100 "$log"; fi
-          done
+        run: echo "RunRaft session failed; raw SSH and transport logs are not published."

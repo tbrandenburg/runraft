@@ -16,7 +16,7 @@ pid=$!
 endpoint=""
 for ((i=0;i<45;i++)); do
   if ! kill -0 "$pid" 2>/dev/null; then
-    cat "$dir/iroh.log" >&2
+    echo "Iroh did not announce a valid endpoint; see session-local diagnostics" >&2
     exit 1
   fi
   endpoint=$(sed -nE 's/.*iroh-ssh runner@([a-f0-9]{64}).*/\1/p' "$dir/iroh.log" | head -n1)
@@ -27,7 +27,7 @@ if ! [[ "$endpoint" =~ ^[a-f0-9]{64}$ ]] || \
    ! test -s "$dir/iroh-identity/irohssh_ed25519" || \
    ! test -s "$dir/iroh-identity/irohssh_ed25519.pub"; then
   kill "$pid" 2>/dev/null || true
-  cat "$dir/iroh.log" >&2
+  echo "Iroh did not announce a valid endpoint; see session-local diagnostics" >&2
   exit 1
 fi
 if test -f "$dir/iroh.endpoint" && [[ "$(cat "$dir/iroh.endpoint")" != "$endpoint" ]]; then
@@ -39,4 +39,4 @@ printf '%s\n' "$endpoint" > "$dir/iroh.endpoint.tmp"
 mv "$dir/iroh.endpoint.tmp" "$dir/iroh.endpoint"
 printf '%s\n' "$pid" > "$dir/tunnel.pid.tmp"
 mv "$dir/tunnel.pid.tmp" "$dir/tunnel.pid"
-echo "Iroh endpoint ready (pid $pid)"
+echo "Iroh endpoint ready"
