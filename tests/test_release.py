@@ -25,7 +25,7 @@ class ReleaseTests(unittest.TestCase):
     def test_green_gates(self):
         sha = "a" * 40
         row = dict(headSha=sha, status="completed", conclusion="success",
-                   url="https://github.com/example/example/actions/runs/1")
+                   url="https://github.com/example/example/actions/runs/1", displayTitle="Endurance 15 minutes")
         with patch.object(release.runraft, "gh_read", return_value=json.dumps([row])) as gh:
             release.check_gates("example/example", "main", sha)
             self.assertEqual(gh.call_count, 3)
@@ -39,6 +39,14 @@ class ReleaseTests(unittest.TestCase):
                     release.runraft, "gh_read", return_value=json.dumps(rows)):
                 with self.assertRaises(RuntimeError):
                     release.check_gates("example/example", "main", sha)
+
+    def test_short_endurance_does_not_pass_release_gate(self):
+        sha = "a" * 40
+        row = dict(headSha=sha, status="completed", conclusion="success",
+                   url="example", displayTitle="Endurance 1 minutes")
+        with patch.object(release.runraft, "gh_read", return_value=json.dumps([row])):
+            with self.assertRaises(RuntimeError):
+                release.check_gates("example/example", "main", sha)
 
     def test_dirty_checkout_cannot_publish(self):
         with patch.object(release.runraft, "run", return_value=" M README.md"), \

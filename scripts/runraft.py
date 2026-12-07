@@ -156,14 +156,6 @@ def validate_metadata(data, session):
         raise RuntimeError("Unsupported transport.")
     if not re.fullmatch(r"[a-f0-9]{64}", data.get("host", "")) or type(data.get("port")) is not int or data["port"] != 22:
         raise RuntimeError("Invalid Iroh endpoint.")
-    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", relay_key):
-            raise RuntimeError("Invalid relay host key.")
-        if relay_fingerprint(relay_key) != SERVEO_FINGERPRINT:
-            raise RuntimeError("Serveo host key fingerprint mismatch.")
-    else:
-        raise RuntimeError("Unsupported transport.")
-    if type(data.get("port")) is not int or not 1 <= data["port"] <= 65535:
-        raise RuntimeError("Invalid SSH port.")
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", data.get("host_key", "")):
         raise RuntimeError("Invalid SSH host key.")
 

@@ -43,13 +43,17 @@ def check_gates(repo, branch, sha):
         rows = json.loads(runraft.gh_read(
             "run", "list", "-R", repo, "--workflow", workflow,
             "--branch", branch, "--commit", sha, "--limit", "20",
-            "--json", "headSha,status,conclusion,url"))
+            "--json", "headSha,status,conclusion,url,displayTitle"))
         if not rows:
             raise RuntimeError(f"No {workflow} result for {sha[:12]}. Run the workflow on {branch}.")
         latest = rows[0]
         if (latest["headSha"] != sha or latest["status"] != "completed"
                 or latest["conclusion"] != "success"):
             raise RuntimeError(f"{workflow} is not green for this commit: {latest['url']}")
+        if workflow == "endurance.yml":
+            duration = re.fullmatch(r"Endurance (\d+) minutes", latest["displayTitle"])
+            if not duration or int(duration[1]) < 15:
+                raise RuntimeError("Release requires at least 15 minutes of endurance: " + latest["url"])
         print(f"Passed: {workflow} — {latest['url']}")
 
 

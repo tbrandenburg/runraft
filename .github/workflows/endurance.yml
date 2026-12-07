@@ -1,4 +1,5 @@
 name: RunRaft transport endurance
+run-name: Endurance ${{ inputs.minutes || 15 }} minutes
 on:
   workflow_dispatch:
     inputs:
