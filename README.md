@@ -26,7 +26,7 @@ RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment fo
 
 - **Fork and run.** Your existing GitHub account is enough; no third-party registration or manually configured repository secrets.
 - **Real SSH.** Remote commands, file transfer and passwordless sudo on the target.
-- **No tunnel setup.** Iroh is installed automatically, with a pinned SHA-256 checksum.
+- **No tunnel setup.** Iroh is the only transport and is installed automatically, with a pinned SHA-256 checksum.
 - **Disposable by design.** One runner per checkout, with a bounded lifetime and explicit cleanup.
 
 ## Quick start

@@ -78,3 +78,26 @@ Include the failing command, workflow URL, controller platform and relevant
 sanitized logs. Never attach the contents of `.runraft/` or private keys.
 For changes, prefer a focused pull request with unit or integration tests
 and update the relevant guide or ADR when behavior changes.
+
+## Maintainer release
+
+From a clean checkout of the remote default branch, after checking the
+fresh-fork quick start and successful CI:
+
+```sh
+task release bump=minor   # first release: v0.1.0
+task release bump=patch   # subsequent bugfix
+task release bump=major   # breaking release
+```
+
+The version comes from the highest stable SemVer Git tag (or v0.0.0 if no
+stable tags exist). No version file needs editing. Release requires successful
+unit tests, three-lifecycle integration and endurance workflows on the exact
+commit. For commits without an automatic endurance run, dispatch
+`gh workflow run endurance.yml -f minutes=15` from the default branch.
+The task pushes a non-forced tag and publishes a GitHub Release with generated
+notes. It refuses dirty or out-of-date checkouts and refuses a second stable
+tag on an already tagged commit. If tag creation succeeded but publication
+failed, follow the printed recovery instruction instead of bumping again.
+
+Only a maintainer with GitHub release and tag-push permissions can publish.
