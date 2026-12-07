@@ -1,0 +1,93 @@
+name: RunRaft remote
+run-name: RunRaft ${{ inputs.session || github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      session:
+        description: Random RunRaft session identifier
+        required: true
+        type: string
+      public_key:
+        description: Per-session Ed25519 public key (never the private key)
+        required: true
+        type: string
+      minutes:
+        description: Maximum job lifetime, 5 to 360 minutes
+        required: false
+        default: 60
+        type: number
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/remote.yml'
+      - 'scripts/runner.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  remote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'push' && 5 || inputs.minutes }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validate requested lifetime
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          [[ "$MINUTES" =~ ^[0-9]+$ ]]
+          (( MINUTES >= 5 && MINUTES <= 360 ))
+
+      - name: Generate short smoke-test identity
+        if: github.event_name == 'push'
+        run: |
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/smoke_key"
+          echo "SESSION_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')" >> "$GITHUB_ENV"
+          echo "PUBLIC_KEY=$(cat "$RUNNER_TEMP/smoke_key.pub")" >> "$GITHUB_ENV"
+
+      - name: Set session parameters
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_SESSION: ${{ inputs.session }}
+          REQUESTED_KEY: ${{ inputs.public_key }}
+        run: |
+          [[ "$REQUESTED_SESSION" =~ ^[a-f0-9]{32}$ ]]
+          # Validate before passing data to subsequent steps via GITHUB_ENV.
+          [[ "$REQUESTED_KEY" != *$'\n'* && "$REQUESTED_KEY" != *$'\r'* ]]
+          printf 'SESSION_ID=%s\nPUBLIC_KEY=%s\n' "$REQUESTED_SESSION" "$REQUESTED_KEY" >> "$GITHUB_ENV"
+
+      - name: Start SSH and Bore
+        run: bash scripts/runner.sh
+
+      - name: Publish endpoint and host public key
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runraft-${{ env.SESSION_ID }}
+          path: ${{ runner.temp }}/runraft/endpoint.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Smoke test native SSH via relay
+        if: github.event_name == 'push'
+        run: |
+          dir="$RUNNER_TEMP/runraft"
+          port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$dir/endpoint.json")
+          printf 'runraft-smoke %s\n' "$(cut -d' ' -f1,2 "$dir/host_key.pub")" > "$dir/known_hosts"
+          ssh -F /dev/null -p "$port" -i "$RUNNER_TEMP/smoke_key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o HostKeyAlias=runraft-smoke -o UserKnownHostsFile="$dir/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
+            runner@bore.pub 'test "$(id -un)" = runner && test "$(sudo -n id -u)" = 0 && python3 --version'
+
+      - name: Keep remote available until cancelled or timed out
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          pid=$(cat "$RUNNER_TEMP/runraft/bore.pid")
+          while kill -0 "$pid" 2>/dev/null; do sleep 5; done
+          cat "$RUNNER_TEMP/runraft/bore.log"
+          echo "Tunnel stopped" >&2
+          exit 1
