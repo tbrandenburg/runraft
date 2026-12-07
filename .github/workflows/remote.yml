@@ -28,8 +28,20 @@ permissions:
 jobs:
   remote:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'push' && 5 || inputs.minutes }}
+    timeout-minutes: 360
     steps:
+      - name: Set session deadline
+        env:
+          REQUESTED_MINUTES: ${{ inputs.minutes }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          minutes=5
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            minutes="$REQUESTED_MINUTES"
+          fi
+          [[ "$minutes" =~ ^[0-9]+$ ]]
+          (( 10#$minutes >= 5 && 10#$minutes <= 360 ))
+          echo "RUNRAFT_DEADLINE=$(( $(date +%s) + 10#$minutes * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -61,6 +73,7 @@ jobs:
           printf 'SESSION_ID=%s\nPUBLIC_KEY=%s\n' "$REQUESTED_SESSION" "$REQUESTED_KEY" >> "$GITHUB_ENV"
 
       - name: Start SSH and Bore
+        timeout-minutes: 3
         run: bash scripts/runner.sh
 
       - name: Publish endpoint and host public key
@@ -72,6 +85,7 @@ jobs:
           if-no-files-found: error
 
       - name: Smoke test native SSH via relay
+        timeout-minutes: 1
         if: github.event_name == 'push'
         run: |
           dir="$RUNNER_TEMP/runraft"
@@ -87,7 +101,13 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: |
           pid=$(cat "$RUNNER_TEMP/runraft/bore.pid")
-          while kill -0 "$pid" 2>/dev/null; do sleep 5; done
+          while kill -0 "$pid" 2>/dev/null; do
+            if (( $(date +%s) >= RUNRAFT_DEADLINE )); then
+              echo "Requested session lifetime reached"
+              exit 0
+            fi
+            sleep 2
+          done
           cat "$RUNNER_TEMP/runraft/bore.log"
           echo "Tunnel stopped" >&2
           exit 1
