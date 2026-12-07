@@ -75,3 +75,37 @@ Pass unit tests, native smoke, three complete cross-runner lifecycles
 including post-fault Ansible, two-session mutual key rejection, and the
 15-minute endurance test on the exact new revision. Record actual
 FD_CHECK values and results. Do not publish until gates are green.
+
+## Follow-up evidence and corrective action (revision 2)
+
+The first corrective revision did not eliminate the failure.
+[Run 47922556335](https://github.com/tbrandenburg/runraft/actions/runs/47922556335)
+still failed with nonblocking stdin immediately after the descriptor
+check before Ansible. That revision's check used a heredoc, so it
+measured a replacement stdin rather than the inherited one; the
+apparently healthy stdin measurement was invalid.
+
+[Run 47922590533](https://github.com/tbrandenburg/runraft/actions/runs/47922590533)
+corrected the measurement using python -c with inherited streams:
+before security tests [True, True, True], after forwarding tests
+[False, True, True]. Both SSH denial tests succeeded. This establishes
+that contamination occurs before the transport restart, within the
+security-test sequence. The exact offending subprocess is not proven.
+In particular, ssh -W intentionally connects standard input/output to
+a direct-tcpip channel, so -n alone is not a sufficient guarantee of
+descriptor isolation. The other denied SSH tests also inherited stdin.
+
+Corrective revision 2 explicitly redirects stdin from a separately
+opened /dev/null on all no-input test SSH, SCP, Ansible and soak calls,
+including the denied direct and remote forwarding paths. Output from
+negative controls and SCP is captured in private scratch files. The
+test asserts the *actual inherited* blocking flags after each security
+check, transfer, recovery stage and final cleanup. Piped task exec
+still passes real input; interactive behavior and access restrictions
+are unchanged. This corrects the test harness and internal probe paths,
+not a demonstrated upstream transport defect. Native callers of ssh
+remain responsible for their own I/O behavior.
+
+Endurance is automatically triggered for test changes, ensuring the
+exact corrected revision has an endurance run. Closure remains
+conditional on the new live test results.

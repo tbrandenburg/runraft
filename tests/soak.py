@@ -19,7 +19,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     duration = args.minutes * 60
     ticks = duration // 5
-    command = ["ssh", "-F", ".runraft/ssh_config", "runraft"]
+    command = ["ssh", "-n", "-F", ".runraft/ssh_config", "runraft"]
     remote = ("import time\nfor i in range(" + str(ticks) +
               "):\n print(i, flush=True)\n time.sleep(5)\nprint('COMPLETE', flush=True)")
     report = {"requested_seconds": duration, "fresh_connections": [],
@@ -30,7 +30,7 @@ def main():
     try:
         with stdout.open("w") as out, (args.output / "stream-stderr.txt").open("w") as err:
             process = subprocess.Popen(command + ["python3 -u -c " + shlex.quote(remote)],
-                                       stdout=out, stderr=err)
+                                       stdin=subprocess.DEVNULL, stdout=out, stderr=err)
             deadline = start + duration + 60
             next_probe = start
             while process.poll() is None:
@@ -41,7 +41,7 @@ def main():
                     t0 = time.monotonic()
                     try:
                         result = subprocess.run(command + ["true"], timeout=35,
-                                                capture_output=True, text=True)
+                                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
                         sample = {"seconds": round(time.monotonic() - t0, 3),
                                   "ok": result.returncode == 0}
                         if not sample["ok"]:

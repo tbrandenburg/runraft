@@ -12,7 +12,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/endurance.yml'
-      - 'tests/soak.py'
+      - 'tests/**'
       - 'scripts/**'
       - '.github/workflows/remote.yml'
 

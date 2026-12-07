@@ -23,7 +23,7 @@ check_fds initial
 task up TIMEOUT=8
 task status
 task exec -- true </dev/null
-task exec -- uname -a
+task exec -- uname -a </dev/null
 # Cloud images may share /etc/machine-id. Verify independent writable state
 # using a controller-created random marker and a target-created random marker.
 scratch=$(mktemp -d)
@@ -35,20 +35,20 @@ test ! -e "$marker.target"
 test "$(remote -F .runraft/ssh_config runraft cat "$marker.target")" = target
 echo "Verified independent controller and target filesystems"
 test "$(remote -F .runraft/ssh_config runraft sudo -n id -u)" = 0
-ansible -i "$(task inventory)" all -m ping
-ansible -i "$(task inventory)" all -m command -a 'id -u'
+ansible -i "$(task inventory)" all -m ping </dev/null
+ansible -i "$(task inventory)" all -m command -a 'id -u' </dev/null
 session_before=$(cat .runraft/session.json)
 task up TIMEOUT=8
 test "$(cat .runraft/session.json)" = "$session_before"
 test "$(remote -F .runraft/ssh_config runraft cat "$marker.target")" = target
 echo "REUSE_PASS: repeated up kept the same VM and session"
-test "$(task exec -- printf '%s' 'hello world')" = 'hello world'
-test "$(task exec -- printf '%s' '$(not-a-command)')" = '$(not-a-command)'
+test "$(task exec -- printf '%s' 'hello world' </dev/null)" = 'hello world'
+test "$(task exec -- printf '%s' '$(not-a-command)' </dev/null)" = '$(not-a-command)'
 echo "ARGUMENTS_PASS: spaces and shell metacharacters preserved"
 # Public exec still supports stdin; do not globally set StdinNull.
 test "$(printf 'pipe input' | task exec -- cat)" = 'pipe input'
 check_fds before-security-tests
-ansible -i "$(task inventory)" all -m ping
+ansible -i "$(task inventory)" all -m ping </dev/null
 # Exercise the actual multiplexed connection rather than only testing the config.
 python3 - <<'PY'
 import json
@@ -60,6 +60,7 @@ print("MULTIPLEX_PASS: session-specific SSH master exists")
 PY
 
 # Negative controls: use an otherwise identical config but a wrong key.
+check_fds before-negative-auth
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/wrong"
 python3 - "$scratch" <<'PY'
 from pathlib import Path
@@ -76,29 +77,34 @@ key = " ".join((scratch / "wrong.pub").read_text().split()[:2])
     "  UserKnownHostsFile " + str(scratch / "bad_known_hosts") if line.startswith("  UserKnownHostsFile ") else line
     for line in config) + "\n")
 PY
-if timeout 40s ssh -n -F "$scratch/bad_identity_config" runraft true >"$scratch/auth.log" 2>&1; then
+if timeout 40s ssh -n -F "$scratch/bad_identity_config" runraft true </dev/null >"$scratch/auth.log" 2>&1; then
   echo "Unauthorized SSH key accepted"; exit 1
 fi
-grep -i 'Permission denied (publickey)' "$scratch/auth.log"
-if timeout 40s ssh -n -F "$scratch/bad_host_config" runraft true >"$scratch/host.log" 2>&1; then
+grep -qi 'Permission denied (publickey)' "$scratch/auth.log"
+check_fds after-wrong-key
+if timeout 40s ssh -n -F "$scratch/bad_host_config" runraft true </dev/null >"$scratch/host.log" 2>&1; then
   echo "Incorrect host key accepted"; exit 1
 fi
-grep -Ei 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$scratch/host.log"
+grep -Eqi 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$scratch/host.log"
+check_fds after-wrong-host-key
 echo "Wrong key and wrong host key both rejected"
 
 # A real TTY is still allowed, but forwarding is not.
-timeout 35s ssh -n -tt -F .runraft/ssh_config runraft 'test -t 0' </dev/null >/dev/null
+timeout 35s ssh -n -tt -F .runraft/ssh_config runraft 'test -t 0' </dev/null >"$scratch/tty.log" 2>&1
+check_fds after-tty
 if timeout 35s ssh -n -F .runraft/ssh_config -o ExitOnForwardFailure=yes -N \
-    -R 127.0.0.1:0:127.0.0.1:22 runraft >"$scratch/forward.log" 2>&1; then
+    -R 127.0.0.1:0:127.0.0.1:22 runraft </dev/null >"$scratch/forward.log" 2>&1; then
   echo "Unexpected remote forwarding success"; exit 1
 fi
 grep -qi 'remote port forwarding failed' "$scratch/forward.log"
+check_fds after-remote-forwarding
 # Direct-tcpip is the channel behind local and dynamic forwarding.
 if timeout 35s ssh -n -F .runraft/ssh_config -W 127.0.0.1:22222 runraft \
-    >"$scratch/direct.log" 2>&1; then
+    </dev/null >"$scratch/direct.log" 2>&1; then
   echo "Unexpected direct forwarding success"; exit 1
 fi
 grep -qi 'administratively prohibited' "$scratch/direct.log"
+check_fds after-direct-forwarding
 echo "FORWARDING_PASS: PTY works; remote and direct forwarding denied"
 check_fds after-forwarding
 
@@ -119,8 +125,10 @@ task exec -- true </dev/null
 
 # 1 MiB of noncompressible content, in both directions.
 dd if=/dev/urandom of="$scratch/payload" bs=1024 count=1024 status=none
-timeout 60s scp -F .runraft/ssh_config "$scratch/payload" runraft:/tmp/runraft-sftp-test
-timeout 60s scp -F .runraft/ssh_config runraft:/tmp/runraft-sftp-test "$scratch/returned"
+timeout 60s scp -F .runraft/ssh_config "$scratch/payload" runraft:/tmp/runraft-sftp-test </dev/null >"$scratch/scp-out.log" 2>&1
+check_fds after-scp-upload
+timeout 60s scp -F .runraft/ssh_config runraft:/tmp/runraft-sftp-test "$scratch/returned" </dev/null >"$scratch/scp-in.log" 2>&1
+check_fds after-scp-download
 cmp "$scratch/payload" "$scratch/returned"
 remote -F .runraft/ssh_config runraft rm -f /tmp/runraft-sftp-test
 
@@ -155,7 +163,8 @@ if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
   task up
   cmp "$scratch/endpoint.json" .runraft/endpoint.json
   check_fds before-ansible-after-recovery
-  ansible -i "$(task inventory)" all -m ping
+  ansible -i "$(task inventory)" all -m ping </dev/null
+  check_fds after-ansible-recovery
   echo "RECOVERY_PASS: same VM, endpoint and SSH host key; Iroh PID changed"
 fi
 remote -F .runraft/ssh_config runraft rm -f "$marker.target"
@@ -163,4 +172,5 @@ task down
 test ! -e .runraft
 task down
 task status
+check_fds final
 echo "LIFECYCLE_PASS"
