@@ -1,6 +1,8 @@
 import importlib.util
 import hashlib
 import io
+import os
+import sys
 import json
 from pathlib import Path
 import tempfile
@@ -121,6 +123,40 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 rr.gh_read("api", "test")
             self.assertEqual(gh.call_count, 3)
+
+    def test_probe_isolates_inherited_descriptors(self):
+        # A child can alter O_NONBLOCK on its parent's shared open file
+        # description even after it exits. Exercise that mechanism, not a mock
+        # assertion about an argument alone.
+        read_fd, write_fd = os.pipe()
+        try:
+            code = "import os; os.set_blocking(0, False); os._exit(255)"
+            subprocess.run([sys.executable, "-c", code], stdin=read_fd)
+            self.assertFalse(os.get_blocking(read_fd))
+            os.set_blocking(read_fd, True)
+            real_run = subprocess.run
+
+            def adversarial_ssh(*args, **kwargs):
+                self.assertIn("-n", args[0])
+                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+                self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+                return real_run([sys.executable, "-c", code], **kwargs)
+
+            # Simulate the caller's fd0 using a private pipe; restore it even
+            # on failure. The adversarial child must not mutate it.
+            original = os.dup(0)
+            try:
+                os.dup2(read_fd, 0)
+                with patch.object(rr.subprocess, "run", side_effect=adversarial_ssh):
+                    self.assertFalse(rr.probe_ssh())
+                self.assertTrue(os.get_blocking(0))
+            finally:
+                os.dup2(original, 0)
+                os.close(original)
+        finally:
+            os.close(read_fd)
+            os.close(write_fd)
 
     def test_probe_timeout_is_retryable(self):
         with patch.object(rr.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 35)):

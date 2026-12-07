@@ -232,8 +232,13 @@ def configure(data, session):
 def probe_ssh():
     """Only a side-effect-free readiness check is retried, not user commands."""
     try:
-        return subprocess.run(["ssh", "-F", str(STATE / "ssh_config"),
-                               "runraft", "true"], timeout=35).returncode == 0
+        # No input is needed for a health check. Keep inherited descriptors
+        # out of SSH's nonblocking channel loop, even if a connection dies.
+        result = subprocess.run(["ssh", "-n", "-F", str(STATE / "ssh_config"),
+                                 "runraft", "true"], timeout=35,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE)
+        return result.returncode == 0
     except subprocess.TimeoutExpired:
         print("SSH probe timed out", file=sys.stderr)
         return False
@@ -410,7 +415,7 @@ def down():
             require_private(socket.parent, directory=True)
             subprocess.run(["ssh", "-F", str(STATE / "ssh_config"), "-S", str(socket),
                             "-O", "exit", "runraft"], timeout=5,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         print("Local SSH master cleanup could not be confirmed.", file=sys.stderr)
     shutil.rmtree(STATE)

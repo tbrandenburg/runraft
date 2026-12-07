@@ -103,3 +103,5 @@ failed, follow the printed recovery instruction instead of bumping again.
 Only a maintainer with GitHub release and tag-push permissions can publish.
 
 The security regression now also checks private local modes, denied forwarding, TTY access and mutual key rejection between two simultaneous independent sessions. See [security model](security.md) for scope and limitations.
+
+Controller recovery RCA: [Nonblocking stdin after interrupted SSH](rca/2026-12-07-controller-stdin.md). The corrective regression checks descriptor isolation and preserved piped input.

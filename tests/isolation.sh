@@ -44,16 +44,16 @@ PY
 marker="/tmp/runraft-isolation-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 for checkout in a b; do
   config="$scratch/$checkout/.runraft/ssh_config"
-  ssh -F "$config" runraft "test ! -e '$marker' && printf '%s' '$checkout' > '$marker'"
+  ssh -n -F "$config" runraft "test ! -e '$marker' && printf '%s' '$checkout' > '$marker'"
 done
 for checkout in a b; do
   state="$scratch/$checkout/.runraft"
-  test "$(ssh -F "$state/ssh_config" runraft cat "$marker")" = "$checkout"
-  if timeout 35s ssh -F "$state/cross_config" runraft true >"$scratch/$checkout.denied" 2>&1; then
+  test "$(ssh -n -F "$state/ssh_config" runraft cat "$marker")" = "$checkout"
+  if timeout 35s ssh -n -F "$state/cross_config" runraft true >"$scratch/$checkout.denied" 2>&1; then
     echo "Cross-session SSH access unexpectedly succeeded"; exit 1
   fi
   grep -qi 'Permission denied (publickey)' "$scratch/$checkout.denied"
-  ssh -F "$state/ssh_config" runraft "rm -f '$marker'"
+  ssh -n -F "$state/ssh_config" runraft "rm -f '$marker'"
 done
 echo "ISOLATION_PASS: both owners connect, both cross-session keys rejected, separate writable state"
 cleanup

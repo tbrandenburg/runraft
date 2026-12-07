@@ -1,9 +1,28 @@
 #!/usr/bin/env bash
 # One complete, bounded lifecycle test. Called only against disposable targets.
 set -euo pipefail
+
+# Assert rather than silently repair shared descriptors. This identifies the
+# first stage that corrupts the controller's standard streams.
+check_fds() {
+  python3 - "$1" <<'PY'
+import os
+import sys
+flags = [os.get_blocking(fd) for fd in (0, 1, 2)]
+print(f"FD_CHECK {sys.argv[1]}: {flags}", flush=True)
+if not all(flags):
+    raise SystemExit("Unexpected nonblocking controller stream")
+PY
+}
+# These test commands never consume input. Do not expose the parent shell's
+# stdin to SSH, especially when deliberately interrupting the connection.
+remote() {
+  ssh -n "$@" </dev/null
+}
+check_fds initial
 task up TIMEOUT=8
 task status
-task exec -- true
+task exec -- true </dev/null
 task exec -- uname -a
 # Cloud images may share /etc/machine-id. Verify independent writable state
 # using a controller-created random marker and a target-created random marker.
@@ -11,21 +30,24 @@ scratch=$(mktemp -d)
 marker="/tmp/runraft-isolation-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 trap 'rm -rf "$scratch"; rm -f "$marker.controller"' EXIT
 printf 'controller\n' > "$marker.controller"
-ssh -F .runraft/ssh_config runraft "test ! -e '$marker.controller' && printf 'target\\n' > '$marker.target'"
+remote -F .runraft/ssh_config runraft "test ! -e '$marker.controller' && printf 'target\\n' > '$marker.target'"
 test ! -e "$marker.target"
-test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
+test "$(remote -F .runraft/ssh_config runraft cat "$marker.target")" = target
 echo "Verified independent controller and target filesystems"
-test "$(ssh -F .runraft/ssh_config runraft sudo -n id -u)" = 0
+test "$(remote -F .runraft/ssh_config runraft sudo -n id -u)" = 0
 ansible -i "$(task inventory)" all -m ping
 ansible -i "$(task inventory)" all -m command -a 'id -u'
 session_before=$(cat .runraft/session.json)
 task up TIMEOUT=8
 test "$(cat .runraft/session.json)" = "$session_before"
-test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
+test "$(remote -F .runraft/ssh_config runraft cat "$marker.target")" = target
 echo "REUSE_PASS: repeated up kept the same VM and session"
 test "$(task exec -- printf '%s' 'hello world')" = 'hello world'
 test "$(task exec -- printf '%s' '$(not-a-command)')" = '$(not-a-command)'
 echo "ARGUMENTS_PASS: spaces and shell metacharacters preserved"
+# Public exec still supports stdin; do not globally set StdinNull.
+test "$(printf 'pipe input' | task exec -- cat)" = 'pipe input'
+check_fds before-security-tests
 ansible -i "$(task inventory)" all -m ping
 # Exercise the actual multiplexed connection rather than only testing the config.
 python3 - <<'PY'
@@ -54,30 +76,31 @@ key = " ".join((scratch / "wrong.pub").read_text().split()[:2])
     "  UserKnownHostsFile " + str(scratch / "bad_known_hosts") if line.startswith("  UserKnownHostsFile ") else line
     for line in config) + "\n")
 PY
-if timeout 40s ssh -F "$scratch/bad_identity_config" runraft true >"$scratch/auth.log" 2>&1; then
+if timeout 40s ssh -n -F "$scratch/bad_identity_config" runraft true >"$scratch/auth.log" 2>&1; then
   echo "Unauthorized SSH key accepted"; exit 1
 fi
 grep -i 'Permission denied (publickey)' "$scratch/auth.log"
-if timeout 40s ssh -F "$scratch/bad_host_config" runraft true >"$scratch/host.log" 2>&1; then
+if timeout 40s ssh -n -F "$scratch/bad_host_config" runraft true >"$scratch/host.log" 2>&1; then
   echo "Incorrect host key accepted"; exit 1
 fi
 grep -Ei 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$scratch/host.log"
 echo "Wrong key and wrong host key both rejected"
 
 # A real TTY is still allowed, but forwarding is not.
-timeout 35s ssh -tt -F .runraft/ssh_config runraft 'test -t 0' >/dev/null
-if timeout 35s ssh -F .runraft/ssh_config -o ExitOnForwardFailure=yes -N \
+timeout 35s ssh -n -tt -F .runraft/ssh_config runraft 'test -t 0' </dev/null >/dev/null
+if timeout 35s ssh -n -F .runraft/ssh_config -o ExitOnForwardFailure=yes -N \
     -R 127.0.0.1:0:127.0.0.1:22 runraft >"$scratch/forward.log" 2>&1; then
   echo "Unexpected remote forwarding success"; exit 1
 fi
 grep -qi 'remote port forwarding failed' "$scratch/forward.log"
 # Direct-tcpip is the channel behind local and dynamic forwarding.
-if timeout 35s ssh -F .runraft/ssh_config -W 127.0.0.1:22222 runraft \
+if timeout 35s ssh -n -F .runraft/ssh_config -W 127.0.0.1:22222 runraft \
     >"$scratch/direct.log" 2>&1; then
   echo "Unexpected direct forwarding success"; exit 1
 fi
 grep -qi 'administratively prohibited' "$scratch/direct.log"
 echo "FORWARDING_PASS: PTY works; remote and direct forwarding denied"
+check_fds after-forwarding
 
 # Fail closed when local session files are exposed.
 chmod 644 .runraft/ssh_config
@@ -92,29 +115,33 @@ echo "PERMISSIONS_PASS: private state enforced"
 # Exercise session resume without replacing the original pin.
 rm .runraft/ready
 task up
-task exec -- true
+task exec -- true </dev/null
 
 # 1 MiB of noncompressible content, in both directions.
 dd if=/dev/urandom of="$scratch/payload" bs=1024 count=1024 status=none
 timeout 60s scp -F .runraft/ssh_config "$scratch/payload" runraft:/tmp/runraft-sftp-test
 timeout 60s scp -F .runraft/ssh_config runraft:/tmp/runraft-sftp-test "$scratch/returned"
 cmp "$scratch/payload" "$scratch/returned"
-ssh -F .runraft/ssh_config runraft rm -f /tmp/runraft-sftp-test
+remote -F .runraft/ssh_config runraft rm -f /tmp/runraft-sftp-test
 
 # Fault injection on our own disposable VM. Preserve identity and SSH host key.
 if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
   cp .runraft/endpoint.json "$scratch/endpoint.json"
-  old_pid=$(ssh -F .runraft/ssh_config runraft 'cat "$HOME/work/_temp/runraft/tunnel.pid"')
+  old_pid=$(remote -F .runraft/ssh_config runraft 'cat "$HOME/work/_temp/runraft/tunnel.pid"')
   [[ "$old_pid" =~ ^[0-9]+$ ]]
   # SSH may be disconnected by the intentional transport failure.
   set +e
-  timeout 40s ssh -F .runraft/ssh_config runraft "kill -TERM $old_pid"
+  check_fds before-fault
+  timeout 40s ssh -n -F .runraft/ssh_config runraft "kill -TERM $old_pid" \
+      </dev/null >"$scratch/fault.log" 2>&1
   rc=$?
   set -e
   [[ "$rc" == 0 || "$rc" == 255 || "$rc" == 124 ]]
+  echo "Fault injection exit: $rc"
+  check_fds after-fault
   recovered=false
   for ((i=0;i<10;i++)); do
-    if new_pid=$(timeout 35s ssh -F .runraft/ssh_config runraft 'cat "$HOME/work/_temp/runraft/tunnel.pid"'); then
+    if new_pid=$(timeout 35s ssh -n -F .runraft/ssh_config runraft 'cat "$HOME/work/_temp/runraft/tunnel.pid"' </dev/null 2>"$scratch/reconnect.log"); then
       if [[ "$new_pid" =~ ^[0-9]+$ && "$new_pid" != "$old_pid" ]]; then
         recovered=true
         break
@@ -123,13 +150,15 @@ if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
     sleep 3
   done
   [[ "$recovered" == true ]]
-  test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
+  check_fds after-reconnect
+  test "$(remote -F .runraft/ssh_config runraft cat "$marker.target")" = target
   task up
   cmp "$scratch/endpoint.json" .runraft/endpoint.json
+  check_fds before-ansible-after-recovery
   ansible -i "$(task inventory)" all -m ping
   echo "RECOVERY_PASS: same VM, endpoint and SSH host key; Iroh PID changed"
 fi
-ssh -F .runraft/ssh_config runraft rm -f "$marker.target"
+remote -F .runraft/ssh_config runraft rm -f "$marker.target"
 task down
 test ! -e .runraft
 task down
