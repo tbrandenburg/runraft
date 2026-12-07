@@ -45,8 +45,9 @@ version=v0.6.0
 curl -fsSL --retry 3 \
   "https://github.com/ekzhang/bore/releases/download/$version/bore-$version-x86_64-unknown-linux-musl.tar.gz" \
   -o "$dir/bore.tar.gz"
-tar -xzf "$dir/bore.tar.gz" -C "$dir" bore
-RUST_LOG=info nohup "$dir/bore" local 22222 --local-host 127.0.0.1 --to bore.pub \
+tar -xzf "$dir/bore.tar.gz" -C "$dir"
+test -x "$dir/bore"
+NO_COLOR=1 RUST_LOG=info nohup "$dir/bore" local 22222 --local-host 127.0.0.1 --to bore.pub \
   >"$dir/bore.log" 2>&1 </dev/null &
 pid=$!
 printf '%s\n' "$pid" > "$dir/bore.pid"
