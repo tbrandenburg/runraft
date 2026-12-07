@@ -13,7 +13,15 @@ echo "Verified distinct controller and target machines"
 test "$(ssh -F .runraft/ssh_config runraft sudo -n id -u)" = 0
 task ansible -- -m ping
 task ansible -- -m command -a 'id -u'
-if task up TIMEOUT=8; then echo "Duplicate session unexpectedly allowed"; exit 1; fi
+session_before=$(cat .runraft/session.json)
+task up TIMEOUT=8
+test "$(cat .runraft/session.json)" = "$session_before"
+test "$(ssh -F .runraft/ssh_config runraft cat /etc/machine-id)" = "$target_id"
+echo "REUSE_PASS: repeated up kept the same VM and session"
+test "$(task exec -- printf '%s' 'hello world')" = 'hello world'
+test "$(task exec -- printf '%s' '$(not-a-command)')" = '$(not-a-command)'
+echo "ARGUMENTS_PASS: spaces and shell metacharacters preserved"
+ansible -i "$(task inventory)" all -m ping
 
 # Negative controls: use an otherwise identical config but a wrong key.
 scratch=$(mktemp -d)
@@ -46,7 +54,7 @@ echo "Wrong key and wrong host key both rejected"
 
 # Exercise session resume without replacing the original pin.
 rm .runraft/ready
-task resume
+task up
 task health
 
 # 1 MiB of noncompressible content, in both directions.
@@ -79,11 +87,13 @@ if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
   done
   [[ "$recovered" == true ]]
   test "$(ssh -F .runraft/ssh_config runraft cat /etc/machine-id)" = "$target_id"
-  task resume
+  task up
   cmp "$scratch/endpoint.json" .runraft/endpoint.json
   task ansible -- -m ping
   echo "RECOVERY_PASS: same VM, endpoint and SSH host key; Iroh PID changed"
 fi
 task down
 test ! -e .runraft
+task down
+task status
 echo "LIFECYCLE_PASS"

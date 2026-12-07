@@ -1,4 +1,5 @@
 version: '3'
+silent: true
 
 tasks:
   default:
@@ -6,65 +7,67 @@ tasks:
       - task --list
 
   up:
-    desc: Provision a GitHub runner (TIMEOUT=60, TRANSPORT=iroh)
+    desc: Start or reconnect to your runner (TIMEOUT=60)
     env:
       RUNRAFT_TIMEOUT: '{{.TIMEOUT | default "60"}}'
       RUNRAFT_TRANSPORT: '{{.TRANSPORT | default "iroh"}}'
     cmds:
       - python3 scripts/runraft.py up "$RUNRAFT_TIMEOUT" "$RUNRAFT_TRANSPORT"
 
-  status:
-    desc: Show the workflow status
-    cmds:
-      - python3 scripts/runraft.py status
-
-  resume:
-    desc: Rediscover and verify the existing session without dispatching another
-    cmds:
-      - python3 scripts/runraft.py resume
-
-  health:
-    desc: Check workflow and live SSH connectivity
-    cmds:
-      - python3 scripts/runraft.py health
-
-  down:
-    desc: Cancel the workflow and remove local state
-    cmds:
-      - python3 scripts/runraft.py down
-
   ssh:
-    desc: Open an SSH session on the runner
+    desc: Open an interactive SSH shell
     interactive: true
     cmds:
       - python3 scripts/runraft.py ssh
 
   exec:
-    desc: Run a command remotely (task exec -- uname -a)
+    desc: Run a remote command (task exec -- uname -a)
     cmds:
-      - python3 scripts/runraft.py exec {{.CLI_ARGS}}
+      - python3 scripts/runraft.py exec {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
 
   inventory:
-    desc: Print the generated Ansible inventory path
-    silent: true
+    desc: Print the Ansible inventory path
     cmds:
       - python3 scripts/runraft.py inventory
 
-  ansible:
-    desc: Run an Ansible ad-hoc command
+  status:
+    desc: Show session status and check SSH connectivity
     cmds:
-      - ansible -i "$(python3 scripts/runraft.py inventory)" all {{.CLI_ARGS}}
+      - python3 scripts/runraft.py status
+
+  down:
+    desc: Stop the runner and remove local session state
+    cmds:
+      - python3 scripts/runraft.py down
+
+  # Compatibility and maintenance targets: omitted from task --list.
+  resume:
+    cmds:
+      - python3 scripts/runraft.py resume
+
+  health:
+    cmds:
+      - python3 scripts/runraft.py health
+
+  ansible:
+    cmds:
+      - |
+        set -e
+        inventory=$(python3 scripts/runraft.py inventory)
+        ansible -i "$inventory" all {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
 
   playbook:
-    desc: Run an Ansible playbook
     cmds:
-      - ansible-playbook -i "$(python3 scripts/runraft.py inventory)" {{.CLI_ARGS}}
+      - |
+        set -e
+        inventory=$(python3 scripts/runraft.py inventory)
+        ansible-playbook -i "$inventory" {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
 
   test:
-    desc: Run local unit tests
     cmds:
       - python3 -m unittest discover -s tests -v
       - bash -n scripts/runner.sh
       - bash -n scripts/iroh-start.sh
       - bash -n scripts/supervise.sh
       - bash -n tests/integration.sh
+      - bash tests/cli.sh

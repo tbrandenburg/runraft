@@ -16,55 +16,61 @@ RunRaft provisions a GitHub Actions runner as a disposable remote environment fo
 
 Requirements on a Linux x86-64/ARM64 or Apple Silicon macOS controller:
 
-- [Go Task](https://taskfile.dev/installation/)
+- [Go Task 3.44+](https://taskfile.dev/installation/)
 - [GitHub CLI](https://cli.github.com/) (authenticated with permission to dispatch workflows)
 - Git, Python 3.9+ and OpenSSH (`ssh`, `ssh-keygen`)
 - Ansible, optional for configuration management
 
-Fork this repository on GitHub (unless you already have write access), then clone **your fork**. Enable Actions on the fork in the GitHub UI if GitHub requires it. No third-party accounts, manually configured repository secrets, registered SSH keys or purchased domains are needed.
+Log in to GitHub once, then fork and clone with one command (if you do not already have write access to the repository):
 
 ```sh
 gh auth login
-git clone https://github.com/YOUR-USERNAME/runraft.git
+gh repo fork tbrandenburg/runraft --clone
 cd runraft
 task up
 task ssh
 ```
 
-The default transport is Iroh. RunRaft automatically downloads and verifies a pinned Iroh binary; there is no separate install command or registration. The default session lifetime is 60 minutes. For a longer integration test:
+If you already own a clone with write access, just enter its directory and run `task up`. Enable Actions on a new fork in GitHub if prompted. No additional accounts, repository secrets, registered SSH keys or tunnel configuration are required. RunRaft downloads and verifies Iroh automatically.
+
+## Six commands
+
+Run `task` to discover the complete everyday interface.
+
+| Command | Description |
+| --- | --- |
+| `task up` | Start a runner or reconnect to the existing session |
+| `task ssh` | Open an interactive shell |
+| `task exec -- uname -a` | Execute a command remotely |
+| `task inventory` | Print the generated Ansible inventory path |
+| `task status` | Show session and live SSH status |
+| `task down` | Stop the runner and clean up local state |
+
+The default lifetime is 60 minutes. To request a longer **new** session:
 
 ```sh
 task up TIMEOUT=360
 ```
 
-The limit includes provisioning time. Only one active session per local checkout is supported. Use `task down` when done.
+The limit includes provisioning time. Only one active session per checkout is supported. Repeating `task up` reconnects to that session; it does not allocate another runner or change its original lifetime. If it has ended, run `task down` and then `task up`. Repeating `task down` is safe.
 
-## Commands
+## Ansible and native SSH
 
-| Command | Description |
-| --- | --- |
-| `task` | List tasks |
-| `task up` | Provision and verify SSH access |
-| `task status` | Show workflow status and URL |
-| `task health` | Check live SSH and workflow status |
-| `task resume` | Recover local configuration and verify the same session |
-| `task ssh` | Open an interactive shell |
-| `task exec -- uname -a` | Run a command remotely |
-| `task inventory` | Print the generated inventory path |
-| `task ansible -- -m ping` | Run an Ansible ad-hoc command |
-| `task playbook -- site.yml` | Apply an Ansible playbook |
-| `task down` | Cancel the workflow and remove local state |
-| `task test` | Run local unit and shell syntax tests |
-
-Example:
+Use your existing Ansible commands, with the generated inventory:
 
 ```sh
-task up
-task exec -- sudo -n id
-task ansible -- -m ping
-task ansible -- -m command -a 'uname -a'
+ansible -i "$(task inventory)" all -m ping
 ansible-playbook -i "$(task inventory)" site.yml
+task exec -- sudo -n id
+task exec -- printf '%s\\n' 'hello world'
 task down
+```
+
+For direct SSH and file transfer, use the generated configuration:
+
+```sh
+ssh -F .runraft/ssh_config runraft
+scp -F .runraft/ssh_config ./file runraft:/tmp/
 ```
 
 ## How it works
@@ -85,7 +91,7 @@ task down
 - Intel macOS and Windows controllers are not supported by this pinned binary set. Other transports may work on Linux/macOS but remain experimental.
 - GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
 - RunRaft dispatches the workflow on the default branch. Commit changes to that branch before using them remotely.
-- If provisioning fails or is interrupted, local state is retained. Use `task status`, `task resume` or `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
+- If provisioning fails or is interrupted, local state is retained. Use `task status`, repeat `task up` to reconnect, or use `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
 - Do not rerun an old remote workflow: start a new session with a fresh key instead.
 - Pushes to the main branch changing the runner workflow/bootstrap trigger a bounded (five-minute maximum) SSH relay smoke test with its own ephemeral key. Unit and syntax checks run separately.
 - [Cross-runner integration](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml) runs a separate controller job that dispatches the normal remote workflow with the automatically issued GitHub token, checks SSH, sudo, Ansible and SCP/SFTP, and cancels the target even on failure. The target is requested to stop after eight minutes, with a separate GitHub job maximum. Run the integration workflow manually from the Actions tab or trigger it by changing the workflow, scripts or Taskfile on main. No manually configured repository secrets are required.
@@ -95,8 +101,10 @@ See [architecture decision 0001](docs/adr/0001-transport-selection.md), [RCA](do
 
 ## Reliability testing
 
-The cross-runner test now exercises two complete sessions in succession, wrong SSH key and wrong host-key rejection, endpoint pinning across resume, a 1 MiB round-trip transfer, and a deliberate Iroh process failure with recovery on the same VM. A retry applies to control-plane reads and side-effect-free readiness probes, never to arbitrary remote commands or ambiguous dispatch requests. The process restart budget is limited; failure to preserve the Iroh identity ends the target rather than silently changing trust. Long-duration reliability is still a separate test gate.
+The cross-runner test now exercises two complete sessions in succession, wrong SSH key and wrong host-key rejection, same-session reuse, endpoint pinning across reconnect, a 1 MiB round-trip transfer, and a deliberate Iroh process failure with recovery on the same VM. A retry applies to control-plane reads and side-effect-free readiness probes, never to arbitrary remote commands or ambiguous dispatch requests. The process restart budget is limited; failure to preserve the Iroh identity ends the target rather than silently changing trust. Long-duration reliability is still a separate test gate.
 
 A separate [endurance workflow](.github/workflows/endurance.yml) runs a one-minute baseline on changes to the soak test, or can be manually dispatched for 1–345 minutes. It measures one continuous SSH stream and independent fresh connections, publishes timing/results as an artifact, and cancels its own target. Longer runs are opt-in and consume two GitHub runners. This leaves setup/cleanup headroom inside GitHub's six-hour job maximum; it does not claim six full hours of SSH uptime.
 
 Reliability evidence: [ADR 0002](docs/adr/0002-session-reliability.md) records the verified crash-recovery and one-minute endurance baseline, the design constraints, and remaining test gates.
+
+The older `task resume`, `task health`, `task ansible` and `task playbook` targets remain callable for compatibility, but are intentionally omitted from the everyday help. Maintainers can run `task test` or see all tasks with `task --list-all`.

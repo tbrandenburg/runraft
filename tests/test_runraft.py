@@ -44,6 +44,25 @@ class SessionTests(unittest.TestCase):
             self.assertTrue(host["ansible_become"])
             self.assertEqual(host["ansible_host"], "runraft")
 
+    def test_empty_status_and_down_are_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(rr, "STATE", Path(directory) / "missing"):
+                with patch.object(rr, "gh") as gh, patch("builtins.print"):
+                    rr.status()
+                    rr.down()
+                    gh.assert_not_called()
+
+    def test_up_reuses_existing_session_without_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            session = state / "session.json"
+            session.write_text(json.dumps(self.session))
+            with patch.object(rr, "STATE", state), patch.object(rr, "SESSION", session):
+                with patch.object(rr.shutil, "which", return_value="/usr/bin/example"), patch.object(rr, "wait_ready") as ready, patch.object(rr, "gh") as gh:
+                    rr.up(60)
+                    ready.assert_called_once_with(self.session)
+                    gh.assert_not_called()
+
     def test_pinned_endpoint_cannot_change(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(rr, "STATE", Path(directory)):

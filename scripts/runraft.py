@@ -267,6 +267,7 @@ def wait_ready(session):
     deadline = time.monotonic() + 300
     ready = STATE / "ready"
     ready.unlink(missing_ok=True)
+    print("Waiting for SSH access...", flush=True)
     while time.monotonic() < deadline:
         run_id = find_run(session)
         if run_id:
@@ -274,7 +275,7 @@ def wait_ready(session):
             if info["attempt"] != 1:
                 raise RuntimeError("Replayed target workflow; start a new session.")
             if info["status"] == "completed":
-                raise RuntimeError("Workflow ended: " + str(info["conclusion"]) + " — " + info["url"])
+                raise RuntimeError("Session ended (" + str(info["conclusion"]) + "). Run task down, then task up. " + info["url"])
             artifacts = json.loads(gh_read("api", "repos/" + session["repo"] +
                                            "/actions/runs/" + str(run_id) + "/artifacts"))
             if any(a["name"] == "runraft-" + session["id"] and not a["expired"]
@@ -295,14 +296,15 @@ def wait_ready(session):
                     if probe_ssh():
                         ready.touch(mode=0o600)
                         print("Ready:", info["url"])
-                        print("Use task ssh, task exec -- uname -a, or task inventory.")
+                        print("Connect: task ssh")
+                        print("Stop:    task down")
                         return
                     if view(session)["status"] == "completed":
                         raise RuntimeError("Target ended during SSH readiness check.")
                     time.sleep(3)
                 break
         time.sleep(4)
-    raise RuntimeError("Runner discovery/readiness timed out. Use task resume or task down.")
+    raise RuntimeError("Runner discovery/readiness timed out. Run task up to reconnect, or task down.")
 
 
 def resume():
@@ -314,7 +316,7 @@ def health():
     if not find_run(session) or view(session)["status"] == "completed":
         raise RuntimeError("Target workflow is not running.")
     if not (STATE / "ready").is_file() or not probe_ssh():
-        raise RuntimeError("Target is not SSH-ready. Use task resume.")
+        raise RuntimeError("Target is not SSH-ready. Run task up to reconnect.")
     print("SSH health check passed.")
 
 
@@ -323,18 +325,28 @@ def up(minutes, transport="iroh"):
         raise RuntimeError("Unsupported transport: " + transport)
     if not 5 <= minutes <= 360:
         raise RuntimeError("TIMEOUT must be between 5 and 360 minutes.")
-    if STATE.exists():
-        raise RuntimeError("Local session exists. Run task status or task down.")
     for name in ("gh", "git", "ssh", "ssh-keygen"):
         if not shutil.which(name):
-            raise RuntimeError("Missing prerequisite: " + name)
+            raise RuntimeError("Missing prerequisite: " + name + ". See README quick start.")
+    if STATE.exists():
+        if not SESSION.is_file():
+            raise RuntimeError("Incomplete local state. Check .runraft before proceeding.")
+        session = read_session()
+        print("Reconnecting to the existing session; original lifetime and transport are unchanged.", flush=True)
+        wait_ready(session)
+        return
+    if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+        result = subprocess.run(["gh", "auth", "status", "--hostname", "github.com"],
+                                capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError("GitHub login required. Run gh auth login, then task up.")
     repo = repo_name()
     # REST also works with the short-lived GITHUB_TOKEN in a controller job.
     details = json.loads(gh_read("api", "repos/" + repo))
     permissions = details.get("permissions")
     if permissions is not None and not permissions.get("push"):
         if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY", "").lower() != repo.lower():
-            raise RuntimeError("Fork RunRaft and clone your fork; workflow dispatch requires write access.")
+            raise RuntimeError("Workflow dispatch requires write access. Run gh repo fork tbrandenburg/runraft --clone in another directory, then task up in your fork.")
     ref = details["default_branch"]
     # New forks may have workflows disabled by default.
     workflow = json.loads(gh_read("api", "repos/" + details["full_name"] +
@@ -342,7 +354,7 @@ def up(minutes, transport="iroh"):
     if workflow["state"] != "active":
         gh("workflow", "enable", WORKFLOW, "-R", details["full_name"])
     session = {"id": uuid.uuid4().hex, "repo": details["full_name"], "ref": ref,
-               "transport": transport}
+               "transport": transport, "minutes": minutes}
     STATE.mkdir(mode=0o700)
     try:
         if transport == "iroh":
@@ -355,7 +367,7 @@ def up(minutes, transport="iroh"):
         # No dispatch has happened yet; clean incomplete local state.
         shutil.rmtree(STATE)
         raise
-    print("Dispatching", session["repo"], session["id"], flush=True)
+    print("Starting " + session["repo"] + " (" + str(minutes) + " min, " + transport + ")...", flush=True)
     gh("workflow", "run", WORKFLOW, "-R", session["repo"], "--ref", ref,
        "-f", "session=" + session["id"], "-f", "public_key=" + public_key,
        "-f", "minutes=" + str(minutes), "-f", "transport=" + transport)
@@ -363,14 +375,38 @@ def up(minutes, transport="iroh"):
 
 
 def status():
+    if not STATE.exists():
+        print("Stopped — run task up to start a session.")
+        return
     session = read_session()
+    print("Repository: " + session["repo"])
+    print("Transport:  " + session.get("transport", "bore"))
+    if "minutes" in session:
+        print("Lifetime:   " + str(session["minutes"]) + " minutes (including setup)")
     if not find_run(session):
-        print("No matching workflow run visible yet:", session["id"])
+        print("State:      starting or dispatch not yet confirmed")
+        print("Next:       task up to reconnect, or task down")
+        return
+    info = view(session)
+    print("Workflow:   " + info["url"])
+    if info["status"] == "completed":
+        print("State:      ended (" + str(info["conclusion"]) + ")")
+        print("Next:       task down, then task up")
+    elif info["attempt"] != 1:
+        print("State:      replayed workflow; not trusted")
+        print("Next:       task down")
+    elif (STATE / "ready").is_file() and probe_ssh():
+        print("State:      ready (SSH verified)")
+        print("Connect:    task ssh")
     else:
-        print(json.dumps(view(session), indent=2))
+        print("State:      " + info["status"] + " (SSH not verified)")
+        print("Next:       task up to reconnect")
 
 
 def down():
+    if not STATE.exists():
+        print("Already stopped.")
+        return
     session = read_session()
     for _ in range(6):
         if find_run(session):
@@ -418,12 +454,12 @@ def main():
     elif ns.command == "inventory":
         path = STATE / "inventory.json"
         if not path.is_file() or not (STATE / "ready").is_file():
-            raise RuntimeError("No ready inventory. Run task up or task resume.")
+            raise RuntimeError("No ready inventory. Run task up.")
         print(path)
     else:
         config = STATE / "ssh_config"
         if not config.is_file() or not (STATE / "ready").is_file():
-            raise RuntimeError("No ready SSH configuration. Run task up or task resume.")
+            raise RuntimeError("No ready SSH configuration. Run task up.")
         args = ns.args
         if ns.command == "exec":
             if not args:
@@ -438,5 +474,5 @@ if __name__ == "__main__":
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         print("runraft:", exc, file=sys.stderr)
         if SESSION.exists():
-            print("Local session retained; check task status / task resume / task down.", file=sys.stderr)
+            print("Local session retained; check task status / task up / task down.", file=sys.stderr)
         sys.exit(1)
