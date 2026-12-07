@@ -1,0 +1,54 @@
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  up:
+    desc: Provision a GitHub runner (TIMEOUT=60, max 360 minutes)
+    cmds:
+      - python3 scripts/runraft.py up {{.TIMEOUT | default "60"}}
+
+  status:
+    desc: Show the workflow status
+    cmds:
+      - python3 scripts/runraft.py status
+
+  down:
+    desc: Cancel the workflow and remove local state
+    cmds:
+      - python3 scripts/runraft.py down
+
+  ssh:
+    desc: Open an SSH session on the runner
+    interactive: true
+    cmds:
+      - python3 scripts/runraft.py ssh
+
+  exec:
+    desc: Run a command remotely (task exec -- uname -a)
+    cmds:
+      - python3 scripts/runraft.py exec {{.CLI_ARGS}}
+
+  inventory:
+    desc: Print the generated Ansible inventory path
+    silent: true
+    cmds:
+      - python3 scripts/runraft.py inventory
+
+  ansible:
+    desc: Run an Ansible ad-hoc command
+    cmds:
+      - ansible -i "$(python3 scripts/runraft.py inventory)" all {{.CLI_ARGS}}
+
+  playbook:
+    desc: Run an Ansible playbook
+    cmds:
+      - ansible-playbook -i "$(python3 scripts/runraft.py inventory)" {{.CLI_ARGS}}
+
+  test:
+    desc: Run local unit tests
+    cmds:
+      - python3 -m unittest discover -s tests -v
+      - bash -n scripts/runner.sh
