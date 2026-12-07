@@ -1,0 +1,63 @@
+name: RunRaft transport endurance
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Continuous SSH duration (1 to 345 minutes; consumes two runners)
+        type: number
+        required: true
+        default: 15
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/endurance.yml'
+      - 'tests/soak.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runraft-endurance-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate duration and install Task
+        env:
+          REQUESTED_MINUTES: ${{ inputs.minutes || 1 }}
+        run: |
+          [[ "$REQUESTED_MINUTES" =~ ^[0-9]+$ ]]
+          (( 10#$REQUESTED_MINUTES >= 1 && 10#$REQUESTED_MINUTES <= 345 ))
+          echo "SOAK_MINUTES=$((10#$REQUESTED_MINUTES))" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bin"
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/go-task/task/v3/cmd/task@v3.44.1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Provision target with bounded lifetime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: task up TIMEOUT=$((SOAK_MINUTES + 8))
+      - name: Observe continuous SSH and fresh connection health
+        run: python3 tests/soak.py --minutes "$SOAK_MINUTES" --output "$RUNNER_TEMP/runraft-soak"
+      - name: Cancel target even on failure
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if test -f .runraft/session.json; then task down; fi
+      - name: Publish measured results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runraft-endurance-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runraft-soak/
+          retention-days: 7
+          if-no-files-found: warn
