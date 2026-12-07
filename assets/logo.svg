@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" role="img" aria-labelledby="title">
+  <title id="title">RunRaft sailboat logo</title>
+  <rect x="1" y="1" width="78" height="78" rx="17" fill="#101c2c"/>
+  <path d="M37 10 V48 H65 Z" fill="#7dd3fc"/>
+  <path d="M32 20 V48 H14 Z" fill="#38bdf8"/>
+  <path d="M10 54 H70 L60 65 H20 Z" fill="#e2e8f0"/>
+  <path d="M10 71 Q20 66 30 71 T50 71 T70 71" stroke="#38bdf8" stroke-width="2.5" fill="none"/>
+</svg>
