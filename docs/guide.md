@@ -1,0 +1,115 @@
+# RunRaft user guide
+
+[Back to RunRaft](../README.md)
+
+## Requirements and setup
+
+The controller needs Go Task 3.44+, GitHub CLI, Git, Python 3.9+, and OpenSSH
+(`ssh`, `ssh-keygen`). Ansible is optional. Iroh is downloaded automatically
+and verified against a pinned release digest. Linux x86-64 is live-tested;
+Linux ARM64 and Apple Silicon macOS have pinned assets but are not yet
+live-tested. Intel macOS and Windows are not supported by the default transport.
+
+Use a GitHub account with permission to dispatch workflows. For a new checkout:
+
+```sh
+gh auth login
+gh repo fork tbrandenburg/runraft --clone
+cd runraft
+task up
+```
+
+If you own the repository, clone it directly instead. The Git origin must
+point to your writable GitHub repository. Enable Actions on a fork in the
+GitHub UI if required. There is no separate relay registration, repository
+secret or registered SSH key to configure.
+
+RunRaft dispatches the workflow on the repository's default branch. Commit
+changes to that branch before using them remotely.
+
+## Lifecycle
+
+| Command | Behavior |
+| --- | --- |
+| `task up` | Start a new runner or rediscover and probe the existing session |
+| `task ssh` | Interactive OpenSSH shell |
+| `task exec -- uname -a` | Execute a remote command |
+| `task inventory` | Print the inventory path on stdout |
+| `task status` | Read workflow status and probe SSH if ready |
+| `task down` | Request cancellation, confirm termination and remove local state |
+
+The default lifetime is 60 minutes; set `TIMEOUT` to 5–360 minutes for a new
+session. The time limit includes provisioning. Only one session per checkout
+is supported. A repeated up does not extend the lifetime or allocate a new VM.
+For an ended session, use down and then up. Repeating down when no session
+exists is safe.
+
+```sh
+task up TIMEOUT=120
+task exec -- sudo -n id
+task exec -- printf '%s\n' 'hello world'
+task status
+task down
+```
+
+To use Ansible, install it on the controller, then run
+`ansible -i "$(task inventory)" all -m ping` or
+`ansible-playbook -i "$(task inventory)" site.yml`. Direct SSH and SCP use
+`-F .runraft/ssh_config` and the alias `runraft`.
+
+## Security and transport
+
+The controller generates an ephemeral Ed25519 key pair and dispatches the
+target with only its public key and a random session identifier. The runner
+starts an isolated key-only OpenSSH server on loopback. GitHub Actions
+publishes small endpoint metadata and the SSH host public key as an artifact.
+The controller pins the host key before probing SSH and creating a ready
+inventory. Iroh is checksum-verified on both ends.
+
+The git-ignored `.runraft/` contains the private controller key and session
+state. Never share it. Public repositories may expose endpoint metadata;
+authorization comes from SSH public-key authentication and strict host-key
+verification, not secrecy of the endpoint. The runner user has passwordless
+sudo. Use trusted code and avoid placing sensitive data or production
+credentials on the disposable VM.
+
+Iroh is the default. Its identity remains scoped to the VM and the supervisor
+can restart its process up to three times without changing the published
+identity. A crash may interrupt active SSH streams; commands are never replayed
+automatically. If OpenSSH dies, identity cannot be preserved, or the recovery
+budget is exhausted, the session ends.
+
+Experimental transports can be chosen explicitly for a new session:
+`task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed
+in CI and are not recommended defaults. Automatic cross-transport failover
+is not implemented.
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Missing prerequisite or login | Install the missing tool or run `gh auth login`. |
+| No write access | Fork and clone the fork rather than the upstream project. |
+| Workflow disabled | Enable Actions on your fork and retry. |
+| Startup interrupted or SSH unavailable | Run `task status`, then repeat `task up` to rediscover the same session. |
+| Workflow ended | Run `task down`, then `task up`. |
+| Cancellation not confirmed | Retry `task down`; local state is retained until termination is observed. |
+| No matching run visible | Check the repository's Actions page before removing `.runraft/` manually. A dispatch response may have been lost. |
+| Host-key mismatch | Do not disable SSH verification. Stop the session and investigate. |
+
+Do not rerun an old remote workflow: start a new session with a fresh key.
+The older `task resume`, `task health`, `task ansible` and `task playbook`
+targets remain callable for compatibility; `task --list-all` shows all targets.
+
+## Cost and permitted use
+
+GitHub and the external relay impose independent limits. Standard public
+runners may be free, while private repositories consume compute and artifact
+quotas. GitHub's maximum job duration is six hours, including setup.
+The external relay is best effort and no six-hour connectivity guarantee
+has been established.
+
+Use RunRaft only for development and integration testing of the associated
+software project, not unrelated general-purpose hosting or circumventing
+platform restrictions. See [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits)
+and [GitHub additional product terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).

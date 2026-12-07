@@ -1,72 +1,91 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="RunRaft sailboat logo" width="120" height="120">
+  <img src="assets/logo.svg" alt="RunRaft sailboat logo" width="112" height="112">
 
   <h1>RunRaft</h1>
 
-  <strong>Ephemeral compute on demand.</strong>
+  <p><strong>Ephemeral compute on demand.</strong></p>
+  <p>SSH into a GitHub Actions runner. Test your code. Tear it down.</p>
 
-  <p>SSH-accessible development and testing infrastructure powered by CI runners.</p>
+  <p>
+    <a href="https://github.com/tbrandenburg/runraft/actions/workflows/test.yml"><img src="https://github.com/tbrandenburg/runraft/actions/workflows/test.yml/badge.svg?branch=main" alt="Unit tests"></a>
+    <a href="https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml"><img src="https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml/badge.svg?branch=main" alt="Cross-runner integration"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  </p>
+
+  <p><a href="#quick-start">Quick start</a> · <a href="#commands">Commands</a> · <a href="#ansible">Ansible</a> · <a href="docs/guide.md">User guide</a></p>
 </div>
 
----
+```sh
+task up
+task ssh
+# Work on the runner; exit the remote shell when done.
+task down
+```
 
-RunRaft provisions a GitHub Actions runner as a disposable remote environment for development and integration testing of the associated software project. Access it using standard OpenSSH and Ansible.
+RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment for development and integration testing of your project. Use the tools you already know: OpenSSH, SCP, Ansible and [Go Task](https://taskfile.dev/).
+
+- **Fork and run.** Your existing GitHub account is enough; no third-party registration or manually configured repository secrets.
+- **Real SSH.** Remote commands, file transfer and passwordless sudo on the target.
+- **No tunnel setup.** Iroh is installed automatically, with a pinned SHA-256 checksum.
+- **Disposable by design.** One runner per checkout, with a bounded lifetime and explicit cleanup.
 
 ## Quick start
 
-Requirements on a Linux x86-64/ARM64 or Apple Silicon macOS controller:
+Install [Go Task 3.44+](https://taskfile.dev/installation/), [GitHub CLI](https://cli.github.com/), Git, Python 3.9+ and OpenSSH. A GitHub account with write access to the repository is required.
 
-- [Go Task 3.44+](https://taskfile.dev/installation/)
-- [GitHub CLI](https://cli.github.com/) (authenticated with permission to dispatch workflows)
-- Git, Python 3.9+ and OpenSSH (`ssh`, `ssh-keygen`)
-- Ansible, optional for configuration management
-
-Log in to GitHub once, then fork and clone with one command (if you do not already have write access to the repository):
+**1. Fork and clone**
 
 ```sh
 gh auth login
 gh repo fork tbrandenburg/runraft --clone
 cd runraft
+```
+
+Already have a writable clone? Skip the fork step. If GitHub prompts you to enable Actions on a new fork, enable it before starting.
+
+**2. Start a runner**
+
+```sh
 task up
+task exec -- uname -a
 task ssh
 ```
 
-If you already own a clone with write access, just enter its directory and run `task up`. Enable Actions on a new fork in GitHub if prompted. No additional accounts, repository secrets, registered SSH keys or tunnel configuration are required. RunRaft downloads and verifies Iroh automatically.
+**3. Stop it**
 
-## Six commands
-
-Run `task` to discover the complete everyday interface.
-
-| Command | Description |
-| --- | --- |
-| `task up` | Start a runner or reconnect to the existing session |
-| `task ssh` | Open an interactive shell |
-| `task exec -- uname -a` | Execute a command remotely |
-| `task inventory` | Print the generated Ansible inventory path |
-| `task status` | Show session and live SSH status |
-| `task down` | Stop the runner and clean up local state |
-
-The default lifetime is 60 minutes. To request a longer **new** session:
+Exit the remote shell, then run:
 
 ```sh
-task up TIMEOUT=360
-```
-
-The limit includes provisioning time. Only one active session per checkout is supported. Repeating `task up` reconnects to that session; it does not allocate another runner or change its original lifetime. If it has ended, run `task down` and then `task up`. Repeating `task down` is safe.
-
-## Ansible and native SSH
-
-Use your existing Ansible commands, with the generated inventory:
-
-```sh
-ansible -i "$(task inventory)" all -m ping
-ansible-playbook -i "$(task inventory)" site.yml
-task exec -- sudo -n id
-task exec -- printf '%s\\n' 'hello world'
 task down
 ```
 
-For direct SSH and file transfer, use the generated configuration:
+The default session is 60 minutes. For a new session with a longer lifetime, use `task up TIMEOUT=360`. GitHub's six-hour job limit includes setup; six hours of uninterrupted SSH are not guaranteed.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `task up` | Start a runner or reconnect to the existing session |
+| `task ssh` | Open an interactive SSH shell |
+| `task exec -- uname -a` | Run a command remotely |
+| `task inventory` | Print the generated Ansible inventory path |
+| `task status` | Show workflow status and check SSH |
+| `task down` | Stop the runner and remove local state |
+
+Run `task` to see these six commands. Repeat `task up` to reconnect without allocating another VM; repeat `task down` safely. For an expired session, run `task down` before starting a new one.
+
+## Ansible
+
+No custom Ansible plugin is required. Install [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/intro_installation.html) on your controller and use the generated inventory with your existing playbooks.
+
+```sh
+task up
+ansible -i "$(task inventory)" all -m ping
+ansible-playbook -i "$(task inventory)" site.yml
+task down
+```
+
+You can also use native tools directly with the generated SSH configuration:
 
 ```sh
 ssh -F .runraft/ssh_config runraft
@@ -75,36 +94,37 @@ scp -F .runraft/ssh_config ./file runraft:/tmp/
 
 ## How it works
 
-1. The controller detects its GitHub repository from the Git origin and generates a temporary Ed25519 key pair.
-2. It dispatches the workflow on the fork's default branch, sending only the public key and a random session identifier.
-3. An Ubuntu 24.04 runner starts a key-only OpenSSH server on loopback and an [Iroh SSH](https://github.com/rustonbsd/iroh-ssh) endpoint. On the controller, native OpenSSH uses Iroh as its ProxyCommand. Both binaries are pinned by SHA-256.
-4. A GitHub Actions artifact publishes only the endpoint, session/run identifiers and SSH host public key. The controller downloads it during the workflow.
-5. The controller generates a local SSH configuration and Ansible inventory, pins the host key, then probes SSH before reporting readiness.
-6. Cancellation or the job deadline destroys the VM and its SSH server. `task down` also removes the local session.
+```mermaid
+flowchart LR
+    C["Your controller<br/>Task · SSH · Ansible"]
+    G["GitHub Actions<br/>dispatch · endpoint artifact"]
+    R["Ephemeral Ubuntu runner<br/>OpenSSH · sudo"]
+    C -->|"GitHub API"| G
+    G -->|"start"| R
+    C <-->|"SSH over Iroh"| R
+```
 
-`.runraft/` is git-ignored and contains private local session state. Never share it. The private key is never passed to GitHub. The endpoint metadata can be discovered by others in public repositories; access is protected by key-only SSH and strict host-key verification, not by endpoint secrecy.
+RunRaft generates a session-specific SSH key, dispatches the workflow and retrieves the endpoint and public host key through a GitHub Actions artifact. OpenSSH verifies the target host key and uses Iroh as its transport. Private controller keys stay local in the git-ignored `.runraft/` directory.
 
-## Limitations and troubleshooting
+## Status and limits
 
-- The [Iroh two-runner proof of concept](https://github.com/tbrandenburg/runraft/actions/runs/47908471777) passed native SSH, sudo, SCP/SFTP and Ansible ping. The [full Taskfile-driven cross-runner integration](https://github.com/tbrandenburg/runraft/actions/runs/47909258095) also passed, including provisioning, SSH, sudo, Ansible, file transfer and cancellation. Six-hour reliability is not yet demonstrated.
-- Iroh is the default, with optional experimental transports selected explicitly using `task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed in CI and are not recommended defaults. No automatic cross-transport failover is implemented. Iroh uses a session-scoped identity and can recover from a transport process crash up to three times without replacing the endpoint. Existing SSH streams can break; RunRaft does not replay user commands.
-- Intel macOS and Windows controllers are not supported by this pinned binary set. Other transports may work on Linux/macOS but remain experimental.
-- GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
-- RunRaft dispatches the workflow on the default branch. Commit changes to that branch before using them remotely.
-- If provisioning fails or is interrupted, local state is retained. Use `task status`, repeat `task up` to reconnect, or use `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
-- Do not rerun an old remote workflow: start a new session with a fresh key instead.
-- Pushes to the main branch changing the runner workflow/bootstrap trigger a bounded (five-minute maximum) SSH relay smoke test with its own ephemeral key. Unit and syntax checks run separately.
-- [Cross-runner integration](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml) runs a separate controller job that dispatches the normal remote workflow with the automatically issued GitHub token, checks SSH, sudo, Ansible and SCP/SFTP, and cancels the target even on failure. The target is requested to stop after eight minutes, with a separate GitHub job maximum. Run the integration workflow manually from the Actions tab or trigger it by changing the workflow, scripts or Taskfile on main. No manually configured repository secrets are required.
-- GitHub and the relay impose independent limits. Public runners may be free, while private repositories consume compute and artifact quotas. Do not use RunRaft for general-purpose VPS hosting, unrelated workloads or circumventing platform restrictions.
+RunRaft is an early MVP, tested on Linux x86-64. Pinned transport binaries are also available for Linux ARM64 and Apple Silicon macOS; those controllers are not yet live-tested. Windows and Intel macOS are not supported by the default transport.
 
-See [architecture decision 0001](docs/adr/0001-transport-selection.md), [RCA](docs/rca/2026-12-07-transport.md), [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits) and [GitHub's additional product terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).
+[Cross-runner tests](https://github.com/tbrandenburg/runraft/actions/runs/47910465745) have demonstrated provisioning, SSH, sudo, Ansible, file transfer, rejection of incorrect keys, same-VM recovery after an Iroh process crash and cleanup. A [one-minute endurance run](https://github.com/tbrandenburg/runraft/actions/runs/47910684372) passed. The six-command interface has its own live [regression workflow](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml).
 
-## Reliability testing
+> [!IMPORTANT]
+> RunRaft is for development and testing of the associated software project, not general-purpose VPS hosting. GitHub usage policies, quotas and billing apply, and external relay availability is best effort. Six-hour endurance has not yet been established. Do not store sensitive data on a disposable runner.
 
-The cross-runner test now exercises two complete sessions in succession, wrong SSH key and wrong host-key rejection, same-session reuse, endpoint pinning across reconnect, a 1 MiB round-trip transfer, and a deliberate Iroh process failure with recovery on the same VM. A retry applies to control-plane reads and side-effect-free readiness probes, never to arbitrary remote commands or ambiguous dispatch requests. The process restart budget is limited; failure to preserve the Iroh identity ends the target rather than silently changing trust. Long-duration reliability is still a separate test gate.
+## Learn more
 
-A separate [endurance workflow](.github/workflows/endurance.yml) runs a one-minute baseline on changes to the soak test, or can be manually dispatched for 1–345 minutes. It measures one continuous SSH stream and independent fresh connections, publishes timing/results as an artifact, and cancels its own target. Longer runs are opt-in and consume two GitHub runners. This leaves setup/cleanup headroom inside GitHub's six-hour job maximum; it does not claim six full hours of SSH uptime.
+| Resource | Purpose |
+| --- | --- |
+| [User guide](docs/guide.md) | Setup, lifecycle, troubleshooting and advanced options |
+| [Reliability and development](docs/reliability.md) | Test evidence, endurance testing and contribution workflow |
+| [Architecture decisions](docs/adr/) | Why the system works the way it does |
+| [Root cause analysis](docs/rca/2026-12-07-transport.md) | Transport investigation and measured failures |
+| [Issues](https://github.com/tbrandenburg/runraft/issues) | Report bugs or suggest improvements |
 
-Reliability evidence: [ADR 0002](docs/adr/0002-session-reliability.md) records the verified crash-recovery and one-minute endurance baseline, the design constraints, and remaining test gates.
+## License
 
-The older `task resume`, `task health`, `task ansible` and `task playbook` targets remain callable for compatibility, but are intentionally omitted from the everyday help. Maintainers can run `task test` or see all tasks with `task --list-all`.
+[MIT](LICENSE). Built on [Go Task](https://taskfile.dev/), [GitHub CLI](https://cli.github.com/), [OpenSSH](https://www.openssh.com/) and [Iroh SSH](https://github.com/rustonbsd/iroh-ssh).
