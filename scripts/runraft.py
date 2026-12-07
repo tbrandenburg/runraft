@@ -153,17 +153,19 @@ def up(minutes):
         if not shutil.which(name):
             raise RuntimeError("Missing prerequisite: " + name)
     repo = repo_name()
-    details = json.loads(gh("repo", "view", repo, "--json",
-                            "nameWithOwner,defaultBranchRef,viewerPermission"))
-    if details["viewerPermission"] not in ("ADMIN", "MAINTAIN", "WRITE"):
-        raise RuntimeError("Fork RunRaft and clone your fork; workflow dispatch requires write access.")
-    ref = details["defaultBranchRef"]["name"]
+    # REST also works with the short-lived GITHUB_TOKEN in a controller job.
+    details = json.loads(gh("api", "repos/" + repo))
+    permissions = details.get("permissions")
+    if permissions is not None and not permissions.get("push"):
+        if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY", "").lower() != repo.lower():
+            raise RuntimeError("Fork RunRaft and clone your fork; workflow dispatch requires write access.")
+    ref = details["default_branch"]
     # New forks may have workflows disabled by default.
-    workflow = json.loads(gh("api", "repos/" + details["nameWithOwner"] +
+    workflow = json.loads(gh("api", "repos/" + details["full_name"] +
                              "/actions/workflows/" + WORKFLOW))
     if workflow["state"] != "active":
-        gh("workflow", "enable", WORKFLOW, "-R", details["nameWithOwner"])
-    session = {"id": uuid.uuid4().hex, "repo": details["nameWithOwner"], "ref": ref}
+        gh("workflow", "enable", WORKFLOW, "-R", details["full_name"])
+    session = {"id": uuid.uuid4().hex, "repo": details["full_name"], "ref": ref}
     STATE.mkdir(mode=0o700)
     save_session(session)
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "runraft-" + session["id"],
