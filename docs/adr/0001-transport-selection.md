@@ -1,0 +1,66 @@
+# ADR 0001 — Separate compute lifecycle from transport
+
+Status: accepted architecture; new transports remain experimental until E2E proof.
+Date: 2026-12-07
+
+## Decision
+
+Keep GitHub workflow dispatch, session IDs, ephemeral Ed25519 keys, native OpenSSH,
+host-key pinning and Ansible inventory independent of networking. A transport
+provides a byte stream, not necessarily a public TCP endpoint. RunRaft will not
+substitute a remote shell emulation for OpenSSH. Never disable verification
+to make a test pass. Keep default transport selection evidence-driven.
+
+## Constraints / acceptance gates
+
+- No third-party account, domain, VPS or manually configured repository secret.
+  Existing GitHub authentication is required. CI uses the built-in token.
+- Target is an ephemeral authorized development/integration testing VM; no
+  unrelated general-purpose compute and no circumvention of platform restrictions.
+- Controller private keys stay on controller. Target host public key is
+  retrieved through the GitHub control plane and pinned. Relay is untrusted.
+- Native SSH command, sudo, SFTP/SCP, Ansible ping and cleanup must pass on
+  distinct machines. New transports may need a small automatically installed
+  client executable; no manual credentials.
+- Short experiments first, then repeatability and long-lived-session tests.
+- Provider terms and limits take precedence over desired duration.
+- No custom high-frequency API polling/data relay through GitHub artifacts,
+  issues or logs. Artifacts carry only small control-plane metadata.
+- No promise of a free, registration-free, six-hour availability SLA.
+
+## Alternatives and divergent thinking
+
+| Idea | Method | Disposition |
+|---|---|---|
+| Bore | Conventional public raw TCP | Existing backend; repeated timeouts |
+| Serveo | Native SSH jump/remote forwarding | Existing fallback; handshake failures |
+| Iroh SSH | Substitute public TCP with identity-addressed QUIC / relay transport | First controlled experiment |
+| Pigeons / dumbpipe | Same network model with generic byte-stream adapters | Candidate if upstream interface/maturity improves |
+| Cloudflare Quick Tunnel | Existing HTTPS/WebSocket tunnel infrastructure | Experimental candidate only: current docs emphasize HTTP, older SSH examples are not current proof |
+| Upterm | Replace whole SSH endpoint | Secondary candidate; actual Ansible semantics must be checked |
+| Pinggy | Commercial SSH TCP relay | Free 60-minute limit conflicts with six hours |
+| ngrok / Tailscale / NetBird | Mature managed service | Optional opt-in, not zero-registration default |
+| Owner-provided relay | Invert constraint: user supplies infrastructure | Optional supported deployment model; not default |
+| GitHub artifacts as data channel | Reuse existing control plane for arbitrary SSH traffic | Rejected: inefficient, unsuitable semantics and service usage |
+| Workflow-native Ansible execution | Remove interactive SSH requirement | Useful independent fallback for automated testing only; not equivalent to RunRaft |
+
+## Experiment design
+
+The Iroh spike intentionally uses two jobs in the same workflow, exchanges only
+a public SSH key and endpoint metadata via Actions artifacts, verifies the
+release binary digest on both jobs, and exercises native SSH via ProxyCommand.
+Both jobs have bounded eight-minute timeouts. This isolates transport from
+nested dispatch. If it passes, integrate it into the existing lifecycle;
+then rerun the normal nested-dispatch integration test.
+
+Release: https://github.com/rustonbsd/iroh-ssh/releases/tag/0.2.12
+Linux x86_64 asset digest from GitHub release metadata:
+`6e39a6b22f14d683598600350ca642d3b67fd0b0a2f2a7b29928ad6cdf032826`.
+Digest pins the bytes, not a security audit or independently signed provenance.
+
+References:
+- https://fnordig.de/2026/10/28/ssh-into-your-github-actions-runner-using-iroh/
+- https://github.com/rustonbsd/iroh-ssh
+- https://github.com/n0-computer/pigeons
+- https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/
+- https://github.com/valeriangalliat/action-sshd-cloudflared

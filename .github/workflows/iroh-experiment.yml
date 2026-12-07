@@ -1,0 +1,79 @@
+name: RunRaft transport experiment - Iroh
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/iroh-experiment.yml'
+      - 'experiments/**'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: runraft-iroh-experiment
+  cancel-in-progress: false
+
+jobs:
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 experiments/probe_network.py
+      - run: bash experiments/iroh.sh key
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroh-controller-key-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runraft-iroh/id_ed25519.pub
+          retention-days: 1
+          if-no-files-found: error
+      - run: bash experiments/iroh.sh install
+      - name: Discover target through GitHub artifact API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash experiments/iroh.sh wait-endpoint
+      - name: Verify native SSH, sudo, SCP and Ansible
+        run: bash experiments/iroh.sh test
+      - if: always()
+        run: bash experiments/iroh.sh done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroh-controller-done-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runraft-iroh/done
+          retention-days: 1
+
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 experiments/probe_network.py
+      - run: bash experiments/iroh.sh install
+      - name: Fetch only controller public key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash experiments/iroh.sh wait-key
+      - name: Start isolated OpenSSH and Iroh
+        run: bash experiments/iroh.sh start
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iroh-target-endpoint-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runraft-iroh/endpoint/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Await test completion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash experiments/iroh.sh wait-done
+      - if: always()
+        run: |
+          dir="$RUNNER_TEMP/runraft-iroh"
+          if test -f "$dir/iroh.log"; then cat "$dir/iroh.log"; fi
+          if test -f "$dir/sshd.log"; then sudo cat "$dir/sshd.log"; fi
