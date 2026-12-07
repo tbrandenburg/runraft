@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Small, dependency-free lifecycle helper for the RunRaft Taskfile."""
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -21,8 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / ".runraft"
 SESSION = STATE / "session.json"
 WORKFLOW = "remote.yml"
-RELAY = "bore.pub"
-TRANSPORTS = ("iroh", "bore", "serveo")
 IROH_VERSION = "0.2.12"
 IROH_ASSETS = {
     ("Linux", "x86_64"): ("iroh-ssh.linux", "6e39a6b22f14d683598600350ca642d3b67fd0b0a2f2a7b29928ad6cdf032826"),
@@ -30,7 +27,6 @@ IROH_ASSETS = {
     ("Darwin", "arm64"): ("iroh-ssh.macos", "064094cd96d51d1dfedecec37d01138dc521c69739ddc19b66367a7e318bca4a"),
 }
 
-SERVEO_FINGERPRINT = "SHA256:GnmVK+70U6GqbupoV+gg7LnHHUsW1IjrK0cLqvDJxIk"
 
 
 def iroh_asset(system, machine):
@@ -83,11 +79,6 @@ def install_iroh(destination):
                 raise
             print("Iroh download failed; retrying:", exc, file=sys.stderr)
             time.sleep(2 ** attempt)
-
-
-def relay_fingerprint(key):
-    blob = base64.b64decode(key.split()[1], validate=True)
-    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
 def run(*args, capture=True, **kwargs):
@@ -159,24 +150,13 @@ def validate_metadata(data, session):
         raise RuntimeError("Artifact does not match this session/run.")
     if data.get("attempt", 1) != 1:
         raise RuntimeError("Replayed target workflow; start a new session.")
-    transport = data.get("transport", "bore")
     if data.get("user") != "runner":
         raise RuntimeError("Unexpected SSH user.")
-    if session.get("transport") and transport != session["transport"]:
-        raise RuntimeError("Artifact transport does not match the requested transport.")
-    if transport == "iroh":
-        if not re.fullmatch(r"[a-f0-9]{64}", data.get("host", "")) or data.get("port") != 22:
-            raise RuntimeError("Invalid Iroh endpoint.")
-    elif transport == "bore":
-        if data.get("host") != RELAY:
-            raise RuntimeError("Unexpected Bore endpoint.")
-    elif transport == "serveo":
-        if data.get("host") != "runraft-" + session["id"] or data.get("port") != 22:
-            raise RuntimeError("Unexpected Serveo endpoint.")
-        if type(data.get("relay_port")) is not int or data["relay_port"] not in (22, 443):
-            raise RuntimeError("Unexpected Serveo relay port.")
-        relay_key = data.get("relay_key", "")
-        if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", relay_key):
+    if data.get("transport") != "iroh":
+        raise RuntimeError("Unsupported transport.")
+    if not re.fullmatch(r"[a-f0-9]{64}", data.get("host", "")) or type(data.get("port")) is not int or data["port"] != 22:
+        raise RuntimeError("Invalid Iroh endpoint.")
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", relay_key):
             raise RuntimeError("Invalid relay host key.")
         if relay_fingerprint(relay_key) != SERVEO_FINGERPRINT:
             raise RuntimeError("Serveo host key fingerprint mismatch.")
@@ -211,28 +191,17 @@ def configure(data, session):
         "  ConnectTimeout 25", "  ServerAliveInterval 20", "  ServerAliveCountMax 3",
         "  HostKeyAlgorithms ssh-ed25519", ""
     ]
-    if data.get("transport") == "iroh":
-        proxy = shlex.quote(str(STATE / "iroh-ssh")).replace("%", "%%")
-        lines.insert(1, "  ProxyCommand " + proxy + " proxy %h")
-    if data.get("transport") == "serveo":
-        lines.insert(1, "  ProxyJump runraft-relay")
-        relay_port = data["relay_port"]
-        relay_name = "serveo.net" if relay_port == 22 else "[serveo.net]:443"
-        (STATE / "relay_known_hosts").write_text(relay_name + " " + data["relay_key"] + "\n")
-        lines.extend([
-            "Host runraft-relay", "  HostName serveo.net", "  Port " + str(relay_port),
-            "  User runraft", "  BatchMode yes", "  PreferredAuthentications none",
-            "  PubkeyAuthentication no", "  IdentityAgent none",
-            "  StrictHostKeyChecking yes", "  GlobalKnownHostsFile /dev/null",
-            "  UserKnownHostsFile " + ssh_quote(STATE / "relay_known_hosts"),
-            "  HostKeyAlgorithms ssh-ed25519", "  ConnectTimeout 10",
-            "  ServerAliveInterval 20", "  ServerAliveCountMax 3", ""
-        ])
+    proxy = shlex.quote(str(STATE / "iroh-ssh")).replace("%", "%%")
+    lines.insert(1, "  ProxyCommand " + proxy + " proxy %h")
     config.write_text("\n".join(lines))
     inventory = {"all": {"hosts": {"runraft": {
         "ansible_host": "runraft", "ansible_user": "runner",
         "ansible_connection": "ssh", "ansible_become": True,
-        "ansible_ssh_args": "-o ControlMaster=no -o ControlPath=none",
+        # Reuse connections across Ansible modules. A session-specific socket
+        # prevents accidentally sharing a master with another checkout or VM.
+        "ansible_ssh_args": "-o ControlMaster=auto -o ControlPersist=60s",
+        "ansible_control_path": "%(directory)s/runraft-" + session["id"],
+        "ansible_ssh_timeout": 45,
         "ansible_python_interpreter": "/usr/bin/python3",
         "ansible_ssh_common_args": "-F " + shlex.quote(str(config))
     }}}}
@@ -307,22 +276,8 @@ def wait_ready(session):
     raise RuntimeError("Runner discovery/readiness timed out. Run task up to reconnect, or task down.")
 
 
-def resume():
-    wait_ready(read_session())
 
-
-def health():
-    session = read_session()
-    if not find_run(session) or view(session)["status"] == "completed":
-        raise RuntimeError("Target workflow is not running.")
-    if not (STATE / "ready").is_file() or not probe_ssh():
-        raise RuntimeError("Target is not SSH-ready. Run task up to reconnect.")
-    print("SSH health check passed.")
-
-
-def up(minutes, transport="iroh"):
-    if transport not in TRANSPORTS:
-        raise RuntimeError("Unsupported transport: " + transport)
+def up(minutes):
     if not 5 <= minutes <= 360:
         raise RuntimeError("TIMEOUT must be between 5 and 360 minutes.")
     for name in ("gh", "git", "ssh", "ssh-keygen"):
@@ -332,7 +287,7 @@ def up(minutes, transport="iroh"):
         if not SESSION.is_file():
             raise RuntimeError("Incomplete local state. Check .runraft before proceeding.")
         session = read_session()
-        print("Reconnecting to the existing session; original lifetime and transport are unchanged.", flush=True)
+        print("Reconnecting to the existing session; original lifetime is unchanged.", flush=True)
         wait_ready(session)
         return
     if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
@@ -354,11 +309,10 @@ def up(minutes, transport="iroh"):
     if workflow["state"] != "active":
         gh("workflow", "enable", WORKFLOW, "-R", details["full_name"])
     session = {"id": uuid.uuid4().hex, "repo": details["full_name"], "ref": ref,
-               "transport": transport, "minutes": minutes}
+               "transport": "iroh", "minutes": minutes}
     STATE.mkdir(mode=0o700)
     try:
-        if transport == "iroh":
-            install_iroh(STATE / "iroh-ssh")
+        install_iroh(STATE / "iroh-ssh")
         run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "runraft-" + session["id"],
             "-f", str(STATE / "id_ed25519"))
         public_key = (STATE / "id_ed25519.pub").read_text().strip()
@@ -367,10 +321,10 @@ def up(minutes, transport="iroh"):
         # No dispatch has happened yet; clean incomplete local state.
         shutil.rmtree(STATE)
         raise
-    print("Starting " + session["repo"] + " (" + str(minutes) + " min, " + transport + ")...", flush=True)
+    print("Starting " + session["repo"] + " (" + str(minutes) + " min)...", flush=True)
     gh("workflow", "run", WORKFLOW, "-R", session["repo"], "--ref", ref,
        "-f", "session=" + session["id"], "-f", "public_key=" + public_key,
-       "-f", "minutes=" + str(minutes), "-f", "transport=" + transport)
+       "-f", "minutes=" + str(minutes))
     wait_ready(session)
 
 
@@ -380,7 +334,7 @@ def status():
         return
     session = read_session()
     print("Repository: " + session["repo"])
-    print("Transport:  " + session.get("transport", "bore"))
+    print("Transport:  " + "iroh")
     if "minutes" in session:
         print("Lifetime:   " + str(session["minutes"]) + " minutes (including setup)")
     if not find_run(session):
@@ -434,19 +388,15 @@ def down():
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["up", "status", "down", "resume", "health", "ssh", "exec", "inventory", "install-iroh"])
+    parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args()
     if ns.command == "up":
-        up(int(ns.args[0]) if ns.args else 60, ns.args[1] if len(ns.args) > 1 else "iroh")
+        up(int(ns.args[0]) if ns.args else 60)
     elif ns.command == "install-iroh":
         if len(ns.args) != 1:
             raise RuntimeError("install-iroh requires a destination path.")
         install_iroh(ns.args[0])
-    elif ns.command == "resume":
-        resume()
-    elif ns.command == "health":
-        health()
     elif ns.command == "status":
         status()
     elif ns.command == "down":

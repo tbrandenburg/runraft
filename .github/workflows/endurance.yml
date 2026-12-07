@@ -12,6 +12,7 @@ on:
     paths:
       - '.github/workflows/endurance.yml'
       - 'tests/soak.py'
+      - 'scripts/release.py'
 
 permissions:
   contents: read
@@ -33,7 +34,7 @@ jobs:
           persist-credentials: false
       - name: Validate duration and install Task
         env:
-          REQUESTED_MINUTES: ${{ inputs.minutes || 1 }}
+          REQUESTED_MINUTES: ${{ inputs.minutes || 15 }}
         run: |
           [[ "$REQUESTED_MINUTES" =~ ^[0-9]+$ ]]
           (( 10#$REQUESTED_MINUTES >= 1 && 10#$REQUESTED_MINUTES <= 345 ))

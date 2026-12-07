@@ -16,8 +16,8 @@ spec.loader.exec_module(rr)
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.session = {"id": "a" * 32, "run_id": 123, "repo": "owner/fork"}
-        self.endpoint = {"session": self.session["id"], "run_id": "123", "host": "bore.pub",
-                         "user": "runner", "port": 12345, "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"}
+        self.endpoint = {"session": self.session["id"], "run_id": "123", "host": "b" * 64, "transport": "iroh",
+                         "user": "runner", "port": 22, "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"}
 
     def test_metadata(self):
         rr.validate_metadata(self.endpoint, self.session)
@@ -38,11 +38,14 @@ class SessionTests(unittest.TestCase):
             config = (path / "ssh_config").read_text()
             self.assertIn("StrictHostKeyChecking yes", config)
             self.assertIn("HostKeyAlias runraft-" + self.session["id"], config)
-            self.assertIn("Port 12345", config)
+            self.assertIn("Port 22", config)
             self.assertIn(self.endpoint["host_key"], (path / "known_hosts").read_text())
             host = json.loads((path / "inventory.json").read_text())["all"]["hosts"]["runraft"]
             self.assertTrue(host["ansible_become"])
             self.assertEqual(host["ansible_host"], "runraft")
+            self.assertIn("ControlMaster=auto", host["ansible_ssh_args"])
+            self.assertIn(self.session["id"], host["ansible_control_path"])
+            self.assertEqual(host["ansible_ssh_timeout"], 45)
 
     def test_empty_status_and_down_are_safe(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -69,7 +72,7 @@ class SessionTests(unittest.TestCase):
                 rr.pin_endpoint(self.endpoint, self.session)
                 rr.pin_endpoint(self.endpoint, self.session)
                 with self.assertRaises(RuntimeError):
-                    rr.pin_endpoint(dict(self.endpoint, port=12346), self.session)
+                    rr.pin_endpoint(dict(self.endpoint, host="c" * 64), self.session)
                 with self.assertRaises(RuntimeError):
                     rr.pin_endpoint(dict(self.endpoint, host_key="ssh-ed25519 AAA"), self.session)
 
@@ -105,7 +108,7 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 rr.validate_metadata(dict(endpoint, host=host), self.session)
         with self.assertRaises(RuntimeError):
-            rr.validate_metadata(endpoint, dict(self.session, transport="bore"))
+            rr.validate_metadata(dict(endpoint, transport="bore"), self.session)
 
     def test_iroh_supported_platforms(self):
         self.assertEqual(rr.iroh_asset("Linux", "x86_64")[0], "iroh-ssh.linux")
@@ -130,21 +133,6 @@ class SessionTests(unittest.TestCase):
                         rr.install_iroh(path)
             self.assertEqual(path.read_bytes(), payload)
             self.assertFalse(path.with_name("iroh-ssh.download").exists())
-
-    def test_serveo_configuration(self):
-        relay_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"
-        endpoint = dict(self.endpoint, transport="serveo", host="runraft-" + self.session["id"],
-                        port=22, relay_key=relay_key, relay_port=443)
-        with self.assertRaises(RuntimeError):
-            rr.validate_metadata(endpoint, self.session)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            with patch.object(rr, "STATE", path), patch.object(rr, "SERVEO_FINGERPRINT", rr.relay_fingerprint(relay_key)):
-                rr.configure(endpoint, self.session)
-            config = (path / "ssh_config").read_text()
-            self.assertIn("ProxyJump runraft-relay", config)
-            self.assertIn("Port 443", config)
-            self.assertIn("[serveo.net]:443 " + relay_key, (path / "relay_known_hosts").read_text())
 
     def test_origin_https_and_ssh(self):
         for origin in ("https://github.com/owner/fork.git", "git@github.com:owner/fork.git"):

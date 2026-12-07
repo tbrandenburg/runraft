@@ -79,10 +79,13 @@ identity. A crash may interrupt active SSH streams; commands are never replayed
 automatically. If OpenSSH dies, identity cannot be preserved, or the recovery
 budget is exhausted, the session ends.
 
-Experimental transports can be chosen explicitly for a new session:
-`task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed
-in CI and are not recommended defaults. Automatic cross-transport failover
-is not implemented.
+Iroh is the only supported transport in v0.1.0. Other transports were
+investigated but removed from the runtime; see the historical RCA.
+
+Ansible reuses a short-lived, session-specific OpenSSH control connection.
+Direct SSH commands and security checks still open independent connections.
+The inventory sets a 45-second SSH connection timeout. No arbitrary user
+command is automatically replayed.
 
 ## Troubleshooting
 
@@ -98,8 +101,7 @@ is not implemented.
 | Host-key mismatch | Do not disable SSH verification. Stop the session and investigate. |
 
 Do not rerun an old remote workflow: start a new session with a fresh key.
-The older `task resume`, `task health`, `task ansible` and `task playbook`
-targets remain callable for compatibility; `task --list-all` shows all targets.
+Maintainer tasks are available through `task --list-all`.
 
 ## Cost and permitted use
 

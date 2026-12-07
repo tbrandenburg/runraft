@@ -2,7 +2,6 @@
 # Bounded recovery of Iroh only. No replacement VM and no replay of SSH commands.
 set -euo pipefail
 dir="$RUNNER_TEMP/runraft"
-transport=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["transport"])' "$dir/endpoint.json")
 restarts=0
 while (( $(date +%s) < RUNRAFT_DEADLINE )); do
   pid=$(cat "$dir/tunnel.pid")
@@ -12,7 +11,7 @@ while (( $(date +%s) < RUNRAFT_DEADLINE )); do
     exit 1
   fi
   if ! kill -0 "$pid" 2>/dev/null || [[ "$(ps -o stat= -p "$pid" 2>/dev/null || true)" == Z* ]]; then
-    if [[ "$transport" != iroh ]] || (( restarts >= 3 )); then
+    if (( restarts >= 3 )); then
       echo "Transport stopped or recovery budget exhausted" >&2
       exit 1
     fi

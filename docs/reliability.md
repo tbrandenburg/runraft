@@ -40,7 +40,7 @@ check. Run `task --list-all` to discover maintenance commands.
 The [cross-runner integration workflow](../.github/workflows/integration.yml)
 uses an independent controller runner and the automatically issued GitHub
 token with Actions write access. It dispatches the normal remote workflow
-with an eight-minute requested lifetime, executes two bounded lifecycle
+with an eight-minute requested lifetime, executes three bounded lifecycle
 tests and attempts cancellation even after a failure. No manual repository
 secrets are required.
 
@@ -50,8 +50,8 @@ pull request with the relevant test evidence.
 
 ## Endurance
 
-The [endurance workflow](../.github/workflows/endurance.yml) runs a one-minute
-baseline when the soak test changes. Longer runs are opt-in:
+The [endurance workflow](../.github/workflows/endurance.yml) runs a 15-minute
+baseline when the soak or release helper changes. Longer runs are opt-in:
 
 ```sh
 gh workflow run endurance.yml -f minutes=15

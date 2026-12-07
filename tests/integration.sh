@@ -3,7 +3,7 @@
 set -euo pipefail
 task up TIMEOUT=8
 task status
-task health
+task exec -- true
 task exec -- uname -a
 # Cloud images may share /etc/machine-id. Verify independent writable state
 # using a controller-created random marker and a target-created random marker.
@@ -16,8 +16,8 @@ test ! -e "$marker.target"
 test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
 echo "Verified independent controller and target filesystems"
 test "$(ssh -F .runraft/ssh_config runraft sudo -n id -u)" = 0
-task ansible -- -m ping
-task ansible -- -m command -a 'id -u'
+ansible -i "$(task inventory)" all -m ping
+ansible -i "$(task inventory)" all -m command -a 'id -u'
 session_before=$(cat .runraft/session.json)
 task up TIMEOUT=8
 test "$(cat .runraft/session.json)" = "$session_before"
@@ -27,6 +27,15 @@ test "$(task exec -- printf '%s' 'hello world')" = 'hello world'
 test "$(task exec -- printf '%s' '$(not-a-command)')" = '$(not-a-command)'
 echo "ARGUMENTS_PASS: spaces and shell metacharacters preserved"
 ansible -i "$(task inventory)" all -m ping
+# Exercise the actual multiplexed connection rather than only testing the config.
+python3 - <<'PY'
+import json
+from pathlib import Path
+session = json.loads(Path(".runraft/session.json").read_text())
+socket = Path.home() / ".ansible/cp" / ("runraft-" + session["id"])
+assert socket.is_socket(), f"Ansible control socket not found: {socket}"
+print("MULTIPLEX_PASS: session-specific SSH master exists")
+PY
 
 # Negative controls: use an otherwise identical config but a wrong key.
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/wrong"
@@ -58,7 +67,7 @@ echo "Wrong key and wrong host key both rejected"
 # Exercise session resume without replacing the original pin.
 rm .runraft/ready
 task up
-task health
+task exec -- true
 
 # 1 MiB of noncompressible content, in both directions.
 dd if=/dev/urandom of="$scratch/payload" bs=1024 count=1024 status=none
@@ -92,7 +101,7 @@ if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
   test "$(ssh -F .runraft/ssh_config runraft cat "$marker.target")" = target
   task up
   cmp "$scratch/endpoint.json" .runraft/endpoint.json
-  task ansible -- -m ping
+  ansible -i "$(task inventory)" all -m ping
   echo "RECOVERY_PASS: same VM, endpoint and SSH host key; Iroh PID changed"
 fi
 ssh -F .runraft/ssh_config runraft rm -f "$marker.target"

@@ -10,9 +10,8 @@ tasks:
     desc: Start or reconnect to your runner (TIMEOUT=60)
     env:
       RUNRAFT_TIMEOUT: '{{.TIMEOUT | default "60"}}'
-      RUNRAFT_TRANSPORT: '{{.TRANSPORT | default "iroh"}}'
     cmds:
-      - python3 scripts/runraft.py up "$RUNRAFT_TIMEOUT" "$RUNRAFT_TRANSPORT"
+      - python3 scripts/runraft.py up "$RUNRAFT_TIMEOUT"
 
   ssh:
     desc: Open an interactive SSH shell
@@ -40,28 +39,12 @@ tasks:
     cmds:
       - python3 scripts/runraft.py down
 
-  # Compatibility and maintenance targets: omitted from task --list.
-  resume:
+  # Maintainer tasks (not listed in the everyday interface).
+  release:
+    env:
+      RUNRAFT_BUMP: '{{.bump | default ""}}'
     cmds:
-      - python3 scripts/runraft.py resume
-
-  health:
-    cmds:
-      - python3 scripts/runraft.py health
-
-  ansible:
-    cmds:
-      - |
-        set -e
-        inventory=$(python3 scripts/runraft.py inventory)
-        ansible -i "$inventory" all {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
-
-  playbook:
-    cmds:
-      - |
-        set -e
-        inventory=$(python3 scripts/runraft.py inventory)
-        ansible-playbook -i "$inventory" {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
+      - python3 scripts/release.py "$RUNRAFT_BUMP"
 
   test:
     cmds:
