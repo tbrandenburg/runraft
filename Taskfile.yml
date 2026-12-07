@@ -7,13 +7,26 @@ tasks:
 
   up:
     desc: Provision a GitHub runner (TIMEOUT=60, TRANSPORT=iroh)
+    env:
+      RUNRAFT_TIMEOUT: '{{.TIMEOUT | default "60"}}'
+      RUNRAFT_TRANSPORT: '{{.TRANSPORT | default "iroh"}}'
     cmds:
-      - python3 scripts/runraft.py up {{.TIMEOUT | default "60"}} {{.TRANSPORT | default "iroh"}}
+      - python3 scripts/runraft.py up "$RUNRAFT_TIMEOUT" "$RUNRAFT_TRANSPORT"
 
   status:
     desc: Show the workflow status
     cmds:
       - python3 scripts/runraft.py status
+
+  resume:
+    desc: Rediscover and verify the existing session without dispatching another
+    cmds:
+      - python3 scripts/runraft.py resume
+
+  health:
+    desc: Check workflow and live SSH connectivity
+    cmds:
+      - python3 scripts/runraft.py health
 
   down:
     desc: Cancel the workflow and remove local state
@@ -52,3 +65,6 @@ tasks:
     cmds:
       - python3 -m unittest discover -s tests -v
       - bash -n scripts/runner.sh
+      - bash -n scripts/iroh-start.sh
+      - bash -n scripts/supervise.sh
+      - bash -n tests/integration.sh

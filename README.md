@@ -46,6 +46,8 @@ The limit includes provisioning time. Only one active session per local checkout
 | `task` | List tasks |
 | `task up` | Provision and verify SSH access |
 | `task status` | Show workflow status and URL |
+| `task health` | Check live SSH and workflow status |
+| `task resume` | Recover local configuration and verify the same session |
 | `task ssh` | Open an interactive shell |
 | `task exec -- uname -a` | Run a command remotely |
 | `task inventory` | Print the generated inventory path |
@@ -79,14 +81,18 @@ task down
 ## Limitations and troubleshooting
 
 - The [Iroh two-runner proof of concept](https://github.com/tbrandenburg/runraft/actions/runs/47908471777) passed native SSH, sudo, SCP/SFTP and Ansible ping. The [full Taskfile-driven cross-runner integration](https://github.com/tbrandenburg/runraft/actions/runs/47909258095) also passed, including provisioning, SSH, sudo, Ansible, file transfer and cancellation. Six-hour reliability is not yet demonstrated.
-- Iroh is the default, with optional experimental transports selected explicitly using `task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed in CI and are not recommended defaults. No automatic cross-transport failover or reconnection is implemented.
+- Iroh is the default, with optional experimental transports selected explicitly using `task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed in CI and are not recommended defaults. No automatic cross-transport failover is implemented. Iroh uses a session-scoped identity and can recover from a transport process crash up to three times without replacing the endpoint. Existing SSH streams can break; RunRaft does not replay user commands.
 - Intel macOS and Windows controllers are not supported by this pinned binary set. Other transports may work on Linux/macOS but remain experimental.
 - GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
 - RunRaft dispatches the workflow on the default branch. Commit changes to that branch before using them remotely.
-- If provisioning fails or is interrupted, local state is retained. Use `task status` and `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
+- If provisioning fails or is interrupted, local state is retained. Use `task status`, `task resume` or `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
 - Do not rerun an old remote workflow: start a new session with a fresh key instead.
 - Pushes to the main branch changing the runner workflow/bootstrap trigger a bounded (five-minute maximum) SSH relay smoke test with its own ephemeral key. Unit and syntax checks run separately.
 - [Cross-runner integration](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml) runs a separate controller job that dispatches the normal remote workflow with the automatically issued GitHub token, checks SSH, sudo, Ansible and SCP/SFTP, and cancels the target even on failure. The target is requested to stop after eight minutes, with a separate GitHub job maximum. Run the integration workflow manually from the Actions tab or trigger it by changing the workflow, scripts or Taskfile on main. No manually configured repository secrets are required.
 - GitHub and the relay impose independent limits. Public runners may be free, while private repositories consume compute and artifact quotas. Do not use RunRaft for general-purpose VPS hosting, unrelated workloads or circumventing platform restrictions.
 
 See [architecture decision 0001](docs/adr/0001-transport-selection.md), [RCA](docs/rca/2026-12-07-transport.md), [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits) and [GitHub's additional product terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).
+
+## Reliability testing
+
+The cross-runner test now exercises two complete sessions in succession, wrong SSH key and wrong host-key rejection, endpoint pinning across resume, a 1 MiB round-trip transfer, and a deliberate Iroh process failure with recovery on the same VM. A retry applies to control-plane reads and side-effect-free readiness probes, never to arbitrary remote commands or ambiguous dispatch requests. The process restart budget is limited; failure to preserve the Iroh identity ends the target rather than silently changing trust. Long-duration reliability is still a separate test gate.

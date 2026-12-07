@@ -44,27 +44,9 @@ ssh-keyscan -T 5 -p 22222 -t ed25519 127.0.0.1 > "$dir/local_host_scan" 2>&1 || 
 echo "Local OpenSSH handshake verified."
 
 start_iroh() {
-  local pid endpoint=""
   python3 scripts/runraft.py install-iroh "$dir/iroh-ssh" || return 1
-  RUST_LOG=info nohup "$dir/iroh-ssh" server --ssh-port 22222 \
-    >"$dir/iroh.log" 2>&1 </dev/null &
-  pid=$!
-  for ((i=0;i<60;i++)); do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      cat "$dir/iroh.log"
-      return 1
-    fi
-    endpoint=$(sed -nE 's/.*iroh-ssh runner@([a-f0-9]{64}).*/\1/p' "$dir/iroh.log" | head -n1)
-    if [[ "$endpoint" =~ ^[a-f0-9]{64}$ ]]; then
-      printf '%s\n' "$pid" > "$dir/tunnel.pid"
-      export TRANSPORT=iroh ENDPOINT_HOST="$endpoint" ENDPOINT_PORT=22
-      return 0
-    fi
-    sleep 1
-  done
-  kill "$pid" 2>/dev/null || true
-  cat "$dir/iroh.log"
-  return 1
+  bash scripts/iroh-start.sh || return 1
+  export TRANSPORT=iroh ENDPOINT_HOST="$(cat "$dir/iroh.endpoint")" ENDPOINT_PORT=22
 }
 
 start_bore() {
@@ -145,6 +127,7 @@ from pathlib import Path
 directory = Path(os.environ["RUNNER_TEMP"]) / "runraft"
 key = " ".join((directory / "host_key.pub").read_text().split()[:2])
 data = {"session": os.environ["SESSION_ID"], "run_id": os.environ["GITHUB_RUN_ID"],
+        "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")),
         "transport": os.environ["TRANSPORT"], "host": os.environ["ENDPOINT_HOST"],
         "port": int(os.environ["ENDPOINT_PORT"]),
         "user": "runner", "host_key": key}

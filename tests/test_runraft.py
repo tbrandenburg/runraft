@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -42,6 +43,34 @@ class SessionTests(unittest.TestCase):
             host = json.loads((path / "inventory.json").read_text())["all"]["hosts"]["runraft"]
             self.assertTrue(host["ansible_become"])
             self.assertEqual(host["ansible_host"], "runraft")
+
+    def test_pinned_endpoint_cannot_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(rr, "STATE", Path(directory)):
+                rr.pin_endpoint(self.endpoint, self.session)
+                rr.pin_endpoint(self.endpoint, self.session)
+                with self.assertRaises(RuntimeError):
+                    rr.pin_endpoint(dict(self.endpoint, port=12346), self.session)
+                with self.assertRaises(RuntimeError):
+                    rr.pin_endpoint(dict(self.endpoint, host_key="ssh-ed25519 AAA"), self.session)
+
+    def test_replayed_attempt_rejected(self):
+        with self.assertRaises(RuntimeError):
+            rr.validate_metadata(dict(self.endpoint, attempt=2), self.session)
+
+    def test_read_retry_is_bounded(self):
+        error = subprocess.CalledProcessError(1, ["gh"])
+        with patch.object(rr, "gh", side_effect=[error, "ok"]) as gh, patch.object(rr.time, "sleep"):
+            self.assertEqual(rr.gh_read("api", "test"), "ok")
+            self.assertEqual(gh.call_count, 2)
+        with patch.object(rr, "gh", side_effect=error) as gh, patch.object(rr.time, "sleep"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                rr.gh_read("api", "test")
+            self.assertEqual(gh.call_count, 3)
+
+    def test_probe_timeout_is_retryable(self):
+        with patch.object(rr.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 35)):
+            self.assertFalse(rr.probe_ssh())
 
     def test_iroh_configuration(self):
         endpoint = dict(self.endpoint, transport="iroh", host="b" * 64, port=22)

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import urllib.error
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +41,7 @@ def iroh_asset(system, machine):
                            ". Supported controllers: Linux x86_64/aarch64 and Apple Silicon macOS.") from None
 
 
-def install_iroh(destination):
+def _download_iroh(destination):
     asset, digest = iroh_asset(platform.system(), platform.machine())
     destination = Path(destination)
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -70,6 +71,20 @@ def install_iroh(destination):
             temporary.unlink()
 
 
+def install_iroh(destination):
+    # Retry only transient network failures, never integrity errors.
+    for attempt in range(3):
+        try:
+            return _download_iroh(destination)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            if attempt == 2:
+                raise
+            print("Iroh download failed; retrying:", exc, file=sys.stderr)
+            time.sleep(2 ** attempt)
+
+
 def relay_fingerprint(key):
     blob = base64.b64decode(key.split()[1], validate=True)
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
@@ -81,7 +96,18 @@ def run(*args, capture=True, **kwargs):
 
 
 def gh(*args):
-    return run("gh", *args).strip()
+    return run("gh", *args, timeout=30).strip()
+
+
+def gh_read(*args):
+    """Retry reads only. A dispatch can succeed even if its response is lost."""
+    for attempt in range(3):
+        try:
+            return gh(*args)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
 
 
 def read_session():
@@ -107,7 +133,7 @@ def repo_name():
 def find_run(session):
     if session.get("run_id"):
         return session["run_id"]
-    runs = json.loads(gh("run", "list", "-R", session["repo"], "--workflow",
+    runs = json.loads(gh_read("run", "list", "-R", session["repo"], "--workflow",
                          WORKFLOW, "--event", "workflow_dispatch", "--limit", "100",
                          "--json", "databaseId,displayTitle"))
     matches = [r["databaseId"] for r in runs
@@ -122,13 +148,17 @@ def find_run(session):
 
 
 def view(session):
-    return json.loads(gh("run", "view", str(session["run_id"]), "-R",
-                         session["repo"], "--json", "status,conclusion,url"))
+    data = json.loads(gh_read("api", "repos/" + session["repo"] +
+                              "/actions/runs/" + str(session["run_id"])))
+    return {"status": data["status"], "conclusion": data["conclusion"],
+            "url": data["html_url"], "attempt": data.get("run_attempt", 1)}
 
 
 def validate_metadata(data, session):
     if data.get("session") != session["id"] or str(data.get("run_id")) != str(session["run_id"]):
         raise RuntimeError("Artifact does not match this session/run.")
+    if data.get("attempt", 1) != 1:
+        raise RuntimeError("Replayed target workflow; start a new session.")
     transport = data.get("transport", "bore")
     if data.get("user") != "runner":
         raise RuntimeError("Unexpected SSH user.")
@@ -176,7 +206,8 @@ def configure(data, session):
         "  IdentityFile " + ssh_quote(STATE / "id_ed25519"),
         "  UserKnownHostsFile " + ssh_quote(STATE / "known_hosts"),
         "  GlobalKnownHostsFile /dev/null", "  StrictHostKeyChecking yes",
-        "  IdentitiesOnly yes", "  BatchMode yes", "  PasswordAuthentication no",
+        "  IdentitiesOnly yes", "  IdentityAgent none", "  ForwardAgent no",
+        "  BatchMode yes", "  PasswordAuthentication no",
         "  ConnectTimeout 25", "  ServerAliveInterval 20", "  ServerAliveCountMax 3",
         "  HostKeyAlgorithms ssh-ed25519", ""
     ]
@@ -208,40 +239,83 @@ def configure(data, session):
     (STATE / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n")
 
 
+def probe_ssh():
+    """Only a side-effect-free readiness check is retried, not user commands."""
+    try:
+        return subprocess.run(["ssh", "-F", str(STATE / "ssh_config"),
+                               "runraft", "true"], timeout=35).returncode == 0
+    except subprocess.TimeoutExpired:
+        print("SSH probe timed out", file=sys.stderr)
+        return False
+
+
+def pin_endpoint(data, session):
+    validate_metadata(data, session)
+    pin = STATE / "endpoint.json"
+    if pin.exists():
+        previous = json.loads(pin.read_text())
+        if previous != data:
+            raise RuntimeError("Endpoint or host key changed; refusing to replace trusted metadata.")
+    else:
+        tmp = pin.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, sort_keys=True) + "\n")
+        tmp.replace(pin)
+    configure(data, session)
+
+
 def wait_ready(session):
     deadline = time.monotonic() + 300
+    ready = STATE / "ready"
+    ready.unlink(missing_ok=True)
     while time.monotonic() < deadline:
         run_id = find_run(session)
         if run_id:
             info = view(session)
+            if info["attempt"] != 1:
+                raise RuntimeError("Replayed target workflow; start a new session.")
             if info["status"] == "completed":
                 raise RuntimeError("Workflow ended: " + str(info["conclusion"]) + " — " + info["url"])
-            artifacts = json.loads(gh("api", "repos/" + session["repo"] +
-                                      "/actions/runs/" + str(run_id) + "/artifacts"))
+            artifacts = json.loads(gh_read("api", "repos/" + session["repo"] +
+                                           "/actions/runs/" + str(run_id) + "/artifacts"))
             if any(a["name"] == "runraft-" + session["id"] and not a["expired"]
                    for a in artifacts["artifacts"]):
-                directory = STATE / "endpoint"
-                directory.mkdir(exist_ok=True)
-                gh("run", "download", str(run_id), "-R", session["repo"],
-                   "-n", "runraft-" + session["id"], "-D", str(directory))
-                data = json.loads((directory / "endpoint.json").read_text())
-                configure(data, session)
-                for _ in range(6):
+                # Fresh download avoids stale or partially downloaded files on resume.
+                import tempfile
+                with tempfile.TemporaryDirectory(dir=STATE) as directory:
                     try:
-                        probe = subprocess.run(["ssh", "-F", str(STATE / "ssh_config"),
-                                                "runraft", "true"], timeout=35)
-                    except subprocess.TimeoutExpired:
-                        print("SSH probe timed out; retrying", file=sys.stderr)
-                        time.sleep(3)
+                        gh_read("run", "download", str(run_id), "-R", session["repo"],
+                                "-n", "runraft-" + session["id"], "-D", directory)
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                        # Artifact metadata can appear before storage is readable.
+                        time.sleep(4)
                         continue
-                    if probe.returncode == 0:
+                    data = json.loads((Path(directory) / "endpoint.json").read_text())
+                pin_endpoint(data, session)
+                while time.monotonic() < deadline:
+                    if probe_ssh():
+                        ready.touch(mode=0o600)
                         print("Ready:", info["url"])
                         print("Use task ssh, task exec -- uname -a, or task inventory.")
                         return
+                    if view(session)["status"] == "completed":
+                        raise RuntimeError("Target ended during SSH readiness check.")
                     time.sleep(3)
-                raise RuntimeError("Endpoint published, but SSH probe failed.")
+                break
         time.sleep(4)
-    raise RuntimeError("Runner discovery timed out. Use task status or task down.")
+    raise RuntimeError("Runner discovery/readiness timed out. Use task resume or task down.")
+
+
+def resume():
+    wait_ready(read_session())
+
+
+def health():
+    session = read_session()
+    if not find_run(session) or view(session)["status"] == "completed":
+        raise RuntimeError("Target workflow is not running.")
+    if not (STATE / "ready").is_file() or not probe_ssh():
+        raise RuntimeError("Target is not SSH-ready. Use task resume.")
+    print("SSH health check passed.")
 
 
 def up(minutes, transport="iroh"):
@@ -256,14 +330,14 @@ def up(minutes, transport="iroh"):
             raise RuntimeError("Missing prerequisite: " + name)
     repo = repo_name()
     # REST also works with the short-lived GITHUB_TOKEN in a controller job.
-    details = json.loads(gh("api", "repos/" + repo))
+    details = json.loads(gh_read("api", "repos/" + repo))
     permissions = details.get("permissions")
     if permissions is not None and not permissions.get("push"):
         if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY", "").lower() != repo.lower():
             raise RuntimeError("Fork RunRaft and clone your fork; workflow dispatch requires write access.")
     ref = details["default_branch"]
     # New forks may have workflows disabled by default.
-    workflow = json.loads(gh("api", "repos/" + details["full_name"] +
+    workflow = json.loads(gh_read("api", "repos/" + details["full_name"] +
                              "/actions/workflows/" + WORKFLOW))
     if workflow["state"] != "active":
         gh("workflow", "enable", WORKFLOW, "-R", details["full_name"])
@@ -305,8 +379,13 @@ def down():
     else:
         raise RuntimeError("Run not found. Check Actions before deleting .runraft manually.")
     if view(session)["status"] != "completed":
-        gh("run", "cancel", str(session["run_id"]), "-R", session["repo"])
-        for _ in range(15):
+        try:
+            gh("run", "cancel", str(session["run_id"]), "-R", session["repo"])
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # Cancellation may have succeeded despite a lost response.
+            if view(session)["status"] != "completed":
+                print("Cancellation response uncertain; checking target status.", file=sys.stderr)
+        for _ in range(30):
             if view(session)["status"] == "completed":
                 break
             time.sleep(2)
@@ -319,7 +398,7 @@ def down():
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
+    parser.add_argument("command", choices=["up", "status", "down", "resume", "health", "ssh", "exec", "inventory", "install-iroh"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args()
     if ns.command == "up":
@@ -328,19 +407,23 @@ def main():
         if len(ns.args) != 1:
             raise RuntimeError("install-iroh requires a destination path.")
         install_iroh(ns.args[0])
+    elif ns.command == "resume":
+        resume()
+    elif ns.command == "health":
+        health()
     elif ns.command == "status":
         status()
     elif ns.command == "down":
         down()
     elif ns.command == "inventory":
         path = STATE / "inventory.json"
-        if not path.is_file():
-            raise RuntimeError("No ready inventory. Run task up.")
+        if not path.is_file() or not (STATE / "ready").is_file():
+            raise RuntimeError("No ready inventory. Run task up or task resume.")
         print(path)
     else:
         config = STATE / "ssh_config"
-        if not config.is_file():
-            raise RuntimeError("No SSH configuration. Run task up.")
+        if not config.is_file() or not (STATE / "ready").is_file():
+            raise RuntimeError("No ready SSH configuration. Run task up or task resume.")
         args = ns.args
         if ns.command == "exec":
             if not args:
@@ -355,5 +438,5 @@ if __name__ == "__main__":
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         print("runraft:", exc, file=sys.stderr)
         if SESSION.exists():
-            print("Local session retained; check task status / task down.", file=sys.stderr)
+            print("Local session retained; check task status / task resume / task down.", file=sys.stderr)
         sys.exit(1)
