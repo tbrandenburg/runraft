@@ -1,4 +1,6 @@
 import importlib.util
+import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -40,6 +42,46 @@ class SessionTests(unittest.TestCase):
             host = json.loads((path / "inventory.json").read_text())["all"]["hosts"]["runraft"]
             self.assertTrue(host["ansible_become"])
             self.assertEqual(host["ansible_host"], "runraft")
+
+    def test_iroh_configuration(self):
+        endpoint = dict(self.endpoint, transport="iroh", host="b" * 64, port=22)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            with patch.object(rr, "STATE", path):
+                rr.configure(endpoint, dict(self.session, transport="iroh"))
+            config = (path / "ssh_config").read_text()
+            self.assertIn("ProxyCommand " + str(path / "iroh-ssh") + " proxy %h", config)
+            self.assertIn("StrictHostKeyChecking yes", config)
+            self.assertIn("HostName " + "b" * 64, config)
+        for host in ("bore.pub", "a" * 63, "a" * 64 + " extra"):
+            with self.assertRaises(RuntimeError):
+                rr.validate_metadata(dict(endpoint, host=host), self.session)
+        with self.assertRaises(RuntimeError):
+            rr.validate_metadata(endpoint, dict(self.session, transport="bore"))
+
+    def test_iroh_supported_platforms(self):
+        self.assertEqual(rr.iroh_asset("Linux", "x86_64")[0], "iroh-ssh.linux")
+        self.assertEqual(rr.iroh_asset("Linux", "aarch64")[0], "iroh-ssh.linux-aarch64")
+        self.assertEqual(rr.iroh_asset("Darwin", "arm64")[0], "iroh-ssh.macos")
+        with self.assertRaises(RuntimeError):
+            rr.iroh_asset("Darwin", "x86_64")
+
+    def test_iroh_download_checksum(self):
+        payload = b"example-binary"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "iroh-ssh"
+            with patch.object(rr, "iroh_asset", return_value=("example", digest)):
+                with patch.object(rr.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+                    rr.install_iroh(path)
+            self.assertEqual(path.read_bytes(), payload)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            with patch.object(rr, "iroh_asset", return_value=("example", "0" * 64)):
+                with patch.object(rr.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")):
+                    with self.assertRaises(RuntimeError):
+                        rr.install_iroh(path)
+            self.assertEqual(path.read_bytes(), payload)
+            self.assertFalse(path.with_name("iroh-ssh.download").exists())
 
     def test_serveo_configuration(self):
         relay_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"

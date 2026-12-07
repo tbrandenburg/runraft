@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shlex
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +21,53 @@ STATE = ROOT / ".runraft"
 SESSION = STATE / "session.json"
 WORKFLOW = "remote.yml"
 RELAY = "bore.pub"
+TRANSPORTS = ("iroh", "bore", "serveo")
+IROH_VERSION = "0.2.12"
+IROH_ASSETS = {
+    ("Linux", "x86_64"): ("iroh-ssh.linux", "6e39a6b22f14d683598600350ca642d3b67fd0b0a2f2a7b29928ad6cdf032826"),
+    ("Linux", "aarch64"): ("iroh-ssh.linux-aarch64", "4eb2855c0e4cdb07662f9a215dc623b8fc0b7837f6014b16ae6d2445187ae4e6"),
+    ("Darwin", "arm64"): ("iroh-ssh.macos", "064094cd96d51d1dfedecec37d01138dc521c69739ddc19b66367a7e318bca4a"),
+}
+
 SERVEO_FINGERPRINT = "SHA256:GnmVK+70U6GqbupoV+gg7LnHHUsW1IjrK0cLqvDJxIk"
+
+
+def iroh_asset(system, machine):
+    try:
+        return IROH_ASSETS[(system, machine)]
+    except KeyError:
+        raise RuntimeError("No pinned Iroh binary for " + system + "/" + machine +
+                           ". Supported controllers: Linux x86_64/aarch64 and Apple Silicon macOS.") from None
+
+
+def install_iroh(destination):
+    asset, digest = iroh_asset(platform.system(), platform.machine())
+    destination = Path(destination)
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".download")
+    url = ("https://github.com/rustonbsd/iroh-ssh/releases/download/" +
+           IROH_VERSION + "/" + asset)
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response, temporary.open("wb") as target:
+            checksum = hashlib.sha256()
+            total = 0
+            while True:
+                block = response.read(65536)
+                if not block:
+                    break
+                total += len(block)
+                if total > 32 * 1024 * 1024:
+                    raise RuntimeError("Iroh download exceeds expected size limit.")
+                target.write(block)
+                checksum.update(block)
+        if checksum.hexdigest() != digest:
+            raise RuntimeError("Iroh release checksum mismatch; refusing to execute.")
+        temporary.chmod(0o700)
+        temporary.replace(destination)
+        print("Verified Iroh " + IROH_VERSION + " (" + asset + ")", flush=True)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def relay_fingerprint(key):
@@ -84,7 +132,12 @@ def validate_metadata(data, session):
     transport = data.get("transport", "bore")
     if data.get("user") != "runner":
         raise RuntimeError("Unexpected SSH user.")
-    if transport == "bore":
+    if session.get("transport") and transport != session["transport"]:
+        raise RuntimeError("Artifact transport does not match the requested transport.")
+    if transport == "iroh":
+        if not re.fullmatch(r"[a-f0-9]{64}", data.get("host", "")) or data.get("port") != 22:
+            raise RuntimeError("Invalid Iroh endpoint.")
+    elif transport == "bore":
         if data.get("host") != RELAY:
             raise RuntimeError("Unexpected Bore endpoint.")
     elif transport == "serveo":
@@ -124,9 +177,12 @@ def configure(data, session):
         "  UserKnownHostsFile " + ssh_quote(STATE / "known_hosts"),
         "  GlobalKnownHostsFile /dev/null", "  StrictHostKeyChecking yes",
         "  IdentitiesOnly yes", "  BatchMode yes", "  PasswordAuthentication no",
-        "  ConnectTimeout 10", "  ServerAliveInterval 20", "  ServerAliveCountMax 3",
+        "  ConnectTimeout 25", "  ServerAliveInterval 20", "  ServerAliveCountMax 3",
         "  HostKeyAlgorithms ssh-ed25519", ""
     ]
+    if data.get("transport") == "iroh":
+        proxy = shlex.quote(str(STATE / "iroh-ssh")).replace("%", "%%")
+        lines.insert(1, "  ProxyCommand " + proxy + " proxy %h")
     if data.get("transport") == "serveo":
         lines.insert(1, "  ProxyJump runraft-relay")
         relay_port = data["relay_port"]
@@ -171,8 +227,13 @@ def wait_ready(session):
                 data = json.loads((directory / "endpoint.json").read_text())
                 configure(data, session)
                 for _ in range(6):
-                    probe = subprocess.run(["ssh", "-F", str(STATE / "ssh_config"),
-                                            "runraft", "true"], timeout=20)
+                    try:
+                        probe = subprocess.run(["ssh", "-F", str(STATE / "ssh_config"),
+                                                "runraft", "true"], timeout=35)
+                    except subprocess.TimeoutExpired:
+                        print("SSH probe timed out; retrying", file=sys.stderr)
+                        time.sleep(3)
+                        continue
                     if probe.returncode == 0:
                         print("Ready:", info["url"])
                         print("Use task ssh, task exec -- uname -a, or task inventory.")
@@ -183,7 +244,9 @@ def wait_ready(session):
     raise RuntimeError("Runner discovery timed out. Use task status or task down.")
 
 
-def up(minutes):
+def up(minutes, transport="iroh"):
+    if transport not in TRANSPORTS:
+        raise RuntimeError("Unsupported transport: " + transport)
     if not 5 <= minutes <= 360:
         raise RuntimeError("TIMEOUT must be between 5 and 360 minutes.")
     if STATE.exists():
@@ -204,16 +267,24 @@ def up(minutes):
                              "/actions/workflows/" + WORKFLOW))
     if workflow["state"] != "active":
         gh("workflow", "enable", WORKFLOW, "-R", details["full_name"])
-    session = {"id": uuid.uuid4().hex, "repo": details["full_name"], "ref": ref}
+    session = {"id": uuid.uuid4().hex, "repo": details["full_name"], "ref": ref,
+               "transport": transport}
     STATE.mkdir(mode=0o700)
-    save_session(session)
-    run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "runraft-" + session["id"],
-        "-f", str(STATE / "id_ed25519"))
-    public_key = (STATE / "id_ed25519.pub").read_text().strip()
+    try:
+        if transport == "iroh":
+            install_iroh(STATE / "iroh-ssh")
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "runraft-" + session["id"],
+            "-f", str(STATE / "id_ed25519"))
+        public_key = (STATE / "id_ed25519.pub").read_text().strip()
+        save_session(session)
+    except BaseException:
+        # No dispatch has happened yet; clean incomplete local state.
+        shutil.rmtree(STATE)
+        raise
     print("Dispatching", session["repo"], session["id"], flush=True)
     gh("workflow", "run", WORKFLOW, "-R", session["repo"], "--ref", ref,
        "-f", "session=" + session["id"], "-f", "public_key=" + public_key,
-       "-f", "minutes=" + str(minutes))
+       "-f", "minutes=" + str(minutes), "-f", "transport=" + transport)
     wait_ready(session)
 
 
@@ -248,11 +319,15 @@ def down():
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory"])
+    parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args()
     if ns.command == "up":
-        up(int(ns.args[0]) if ns.args else 60)
+        up(int(ns.args[0]) if ns.args else 60, ns.args[1] if len(ns.args) > 1 else "iroh")
+    elif ns.command == "install-iroh":
+        if len(ns.args) != 1:
+            raise RuntimeError("install-iroh requires a destination path.")
+        install_iroh(ns.args[0])
     elif ns.command == "status":
         status()
     elif ns.command == "down":

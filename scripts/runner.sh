@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap an isolated SSH server and an anonymous Bore TCP tunnel.
+# Bootstrap an isolated SSH server and the selected transport.
 set -euo pipefail
 umask 077
 dir="$RUNNER_TEMP/runraft"
@@ -42,6 +42,30 @@ sudo /usr/sbin/sshd -t -f "$dir/sshd_config"
 sudo /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
 ssh-keyscan -T 5 -p 22222 -t ed25519 127.0.0.1 > "$dir/local_host_scan" 2>&1 || { cat "$dir/local_host_scan"; sudo cat "$dir/sshd.log"; exit 1; }
 echo "Local OpenSSH handshake verified."
+
+start_iroh() {
+  local pid endpoint=""
+  python3 scripts/runraft.py install-iroh "$dir/iroh-ssh" || return 1
+  RUST_LOG=info nohup "$dir/iroh-ssh" server --ssh-port 22222 \
+    >"$dir/iroh.log" 2>&1 </dev/null &
+  pid=$!
+  for ((i=0;i<60;i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      cat "$dir/iroh.log"
+      return 1
+    fi
+    endpoint=$(sed -nE 's/.*iroh-ssh runner@([a-f0-9]{64}).*/\1/p' "$dir/iroh.log" | head -n1)
+    if [[ "$endpoint" =~ ^[a-f0-9]{64}$ ]]; then
+      printf '%s\n' "$pid" > "$dir/tunnel.pid"
+      export TRANSPORT=iroh ENDPOINT_HOST="$endpoint" ENDPOINT_PORT=22
+      return 0
+    fi
+    sleep 1
+  done
+  kill "$pid" 2>/dev/null || true
+  cat "$dir/iroh.log"
+  return 1
+}
 
 start_bore() {
   local version=v0.6.0 pid port
@@ -107,10 +131,12 @@ start_serveo() {
   export TRANSPORT=serveo ENDPOINT_HOST="$alias" ENDPOINT_PORT=22 RELAY_KEY="$key" RELAY_PORT="$relay_port"
 }
 
-if ! start_bore; then
-  echo "Bore unavailable; trying Serveo private SSH"
-  start_serveo 443 || start_serveo 22 || { echo "No anonymous transport available" >&2; exit 1; }
-fi
+case "${REQUESTED_TRANSPORT:-iroh}" in
+  iroh) start_iroh || { echo "Iroh transport unavailable" >&2; exit 1; } ;;
+  bore) start_bore || { echo "Bore transport unavailable" >&2; exit 1; } ;;
+  serveo) start_serveo 443 || start_serveo 22 || { echo "Serveo transport unavailable" >&2; exit 1; } ;;
+  *) echo "Unsupported transport" >&2; exit 1 ;;
+esac
 
 python3 - <<'PY'
 import json

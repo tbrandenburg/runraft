@@ -6,9 +6,9 @@ tasks:
       - task --list
 
   up:
-    desc: Provision a GitHub runner (TIMEOUT=60, max 360 minutes)
+    desc: Provision a GitHub runner (TIMEOUT=60, TRANSPORT=iroh)
     cmds:
-      - python3 scripts/runraft.py up {{.TIMEOUT | default "60"}}
+      - python3 scripts/runraft.py up {{.TIMEOUT | default "60"}} {{.TRANSPORT | default "iroh"}}
 
   status:
     desc: Show the workflow status

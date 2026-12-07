@@ -14,7 +14,7 @@ RunRaft provisions a GitHub Actions runner as a disposable remote environment fo
 
 ## Quick start
 
-Requirements on a Linux or macOS controller:
+Requirements on a Linux x86-64/ARM64 or Apple Silicon macOS controller:
 
 - [Go Task](https://taskfile.dev/installation/)
 - [GitHub CLI](https://cli.github.com/) (authenticated with permission to dispatch workflows)
@@ -31,7 +31,7 @@ task up
 task ssh
 ```
 
-The default session lifetime is 60 minutes. For a longer integration test:
+The default transport is Iroh. RunRaft automatically downloads and verifies a pinned Iroh binary; there is no separate install command or registration. The default session lifetime is 60 minutes. For a longer integration test:
 
 ```sh
 task up TIMEOUT=360
@@ -69,23 +69,24 @@ task down
 
 1. The controller detects its GitHub repository from the Git origin and generates a temporary Ed25519 key pair.
 2. It dispatches the workflow on the fork's default branch, sending only the public key and a random session identifier.
-3. An Ubuntu 24.04 runner starts a key-only OpenSSH server on loopback and establishes a TCP tunnel through the public [Bore](https://github.com/ekzhang/bore) relay, or falls back to [Serveo](https://serveo.net/docs/) private SSH forwarding on port 443.
+3. An Ubuntu 24.04 runner starts a key-only OpenSSH server on loopback and an [Iroh SSH](https://github.com/rustonbsd/iroh-ssh) endpoint. On the controller, native OpenSSH uses Iroh as its ProxyCommand. Both binaries are pinned by SHA-256.
 4. A GitHub Actions artifact publishes only the endpoint, session/run identifiers and SSH host public key. The controller downloads it during the workflow.
 5. The controller generates a local SSH configuration and Ansible inventory, pins the host key, then probes SSH before reporting readiness.
 6. Cancellation or the job deadline destroys the VM and its SSH server. `task down` also removes the local session.
 
-`.runraft/` is git-ignored and contains private local session state. Never share it. The private key is never passed to GitHub. The public TCP endpoint can be discovered by others; access is protected by key-only SSH and strict host-key verification, not by endpoint secrecy.
+`.runraft/` is git-ignored and contains private local session state. Never share it. The private key is never passed to GitHub. The endpoint metadata can be discovered by others in public repositories; access is protected by key-only SSH and strict host-key verification, not by endpoint secrecy.
 
 ## Limitations and troubleshooting
 
-- Early MVP: Linux/macOS controller, one Ubuntu x86-64 runner, two best-effort anonymous relays. End-to-end compatibility and six-hour reliability still need verification.
-- Both anonymous relays are best effort. Startup falls back from Bore to Serveo, but a tunnel failure during an established session ends the job. Automatic reconnection is not implemented. Serveo's relay host key is pinned to its documented Ed25519 fingerprint.
+- The [Iroh two-runner proof of concept](https://github.com/tbrandenburg/runraft/actions/runs/47908471777) passed native SSH, sudo, SCP/SFTP and Ansible ping. Full Taskfile-driven provisioning with Iroh is being validated. Six-hour reliability is not yet demonstrated.
+- Iroh is the default, with optional experimental transports selected explicitly using `task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed in CI and are not recommended defaults. No automatic cross-transport failover or reconnection is implemented.
+- Intel macOS and Windows controllers are not supported by this pinned binary set. Other transports may work on Linux/macOS but remain experimental.
 - GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
 - RunRaft dispatches the workflow on the default branch. Commit changes to that branch before using them remotely.
 - If provisioning fails or is interrupted, local state is retained. Use `task status` and `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
 - Do not rerun an old remote workflow: start a new session with a fresh key instead.
 - Pushes to the main branch changing the runner workflow/bootstrap trigger a bounded (five-minute maximum) SSH relay smoke test with its own ephemeral key. Unit and syntax checks run separately.
-- [Cross-runner integration](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml) runs a separate controller job that dispatches the normal remote workflow with the automatically issued GitHub token, checks SSH, sudo, Ansible and SCP/SFTP, and cancels the target even on failure. The target has an eight-minute hard timeout. Run the integration workflow manually from the Actions tab or trigger it by changing the workflow, scripts or Taskfile on main. No manually configured repository secrets are required.
+- [Cross-runner integration](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml) runs a separate controller job that dispatches the normal remote workflow with the automatically issued GitHub token, checks SSH, sudo, Ansible and SCP/SFTP, and cancels the target even on failure. The target is requested to stop after eight minutes, with a separate GitHub job maximum. Run the integration workflow manually from the Actions tab or trigger it by changing the workflow, scripts or Taskfile on main. No manually configured repository secrets are required.
 - GitHub and the relay impose independent limits. Public runners may be free, while private repositories consume compute and artifact quotas. Do not use RunRaft for general-purpose VPS hosting, unrelated workloads or circumventing platform restrictions.
 
-See [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits) and [GitHub's additional product terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).
+See [architecture decision 0001](docs/adr/0001-transport-selection.md), [RCA](docs/rca/2026-12-07-transport.md), [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits) and [GitHub's additional product terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).

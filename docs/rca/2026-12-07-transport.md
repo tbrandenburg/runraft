@@ -54,3 +54,34 @@ with provider bans, and do not attempt to bypass deliberate platform policies.
 - Leave current production-like defaults unchanged during the Iroh spike.
 
 Source: https://github.com/ekzhang/bore/issues/182
+
+## Controlled experiment results
+
+Run https://github.com/tbrandenburg/runraft/actions/runs/47908471777 completed
+successfully on both jobs. Controller and target each measured:
+
+| Service | DNS | IPv4 TCP | Protocol |
+|---|---|---|---|
+| api.github.com:443 | OK | OK | TLS 1.3 |
+| github.com:443 | OK | OK | TLS 1.3 |
+| bore.pub:7835 | OK | Timeout | Not reached |
+| serveo.net:22 | OK | OK | SSH banner |
+| serveo.net:443 | OK | OK | SSH banner |
+| api.trycloudflare.com:443 | OK | OK | TLS 1.3 |
+| region1.v2.argotunnel.com:7844 | OK | OK | Not tested beyond TCP |
+
+For destinations with AAAA records, the sampled IPv6 route was unavailable.
+This does not explain the Bore IPv4 timeouts. Serveo banner reachability is
+demonstrated, so a blanket network restriction cannot explain both failures.
+Its earlier Ed25519 key exchange failure remains unexplained. No broad
+GitHub egress block is established. Bore's underlying provider/path cause
+also remains unknown.
+
+Iroh reached a distinct target, pinned and authenticated its OpenSSH host,
+executed sudo, transferred a file in both directions, checked equality,
+and returned Ansible pong. Both jobs completed. This proves native SSH over
+a different data-plane architecture; not yet six-hour endurance or an SLA.
+The artifact exchange worked while both jobs were active.
+
+Corrective decision: use Iroh by default, keep conventional transports
+explicitly experimental, and run the actual Taskfile nested-dispatch lifecycle.

@@ -64,3 +64,18 @@ References:
 - https://github.com/n0-computer/pigeons
 - https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/
 - https://github.com/valeriangalliat/action-sshd-cloudflared
+
+## Follow-up decision: select Iroh as default
+
+The isolated two-runner proof passed SSH authentication, sudo, native SCP/SFTP
+round-trip, Ansible ping and cleanup: https://github.com/tbrandenburg/runraft/actions/runs/47908471777.
+Iroh is promoted to the default for the Taskfile MVP, pending validation of the
+full lifecycle. Keep Bore and Serveo explicitly opt-in: automatic fallback at
+startup can hide failures and cannot guarantee a client-side route. An Iroh
+transport identity is not authorization; continue to pin the separate SSH host
+key and require the session's SSH public key.
+
+Use the same pinned upstream 0.2.12 binary for both ends, with Linux x86-64,
+Linux ARM64 and Apple Silicon macOS asset digests from GitHub release metadata.
+Only Linux x86-64 has live test evidence. Do not fetch a mutable latest release.
+Retain strict verification and fail closed on mismatches.

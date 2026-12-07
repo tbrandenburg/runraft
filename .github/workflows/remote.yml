@@ -11,6 +11,11 @@ on:
         description: Per-session Ed25519 public key (never the private key)
         required: true
         type: string
+      transport:
+        description: Native SSH transport (Iroh is the tested default)
+        type: choice
+        options: [iroh, bore, serveo]
+        default: iroh
       minutes:
         description: Maximum job lifetime, 5 to 360 minutes
         required: false
@@ -72,8 +77,10 @@ jobs:
           [[ "$REQUESTED_KEY" != *$'\n'* && "$REQUESTED_KEY" != *$'\r'* ]]
           printf 'SESSION_ID=%s\nPUBLIC_KEY=%s\n' "$REQUESTED_SESSION" "$REQUESTED_KEY" >> "$GITHUB_ENV"
 
-      - name: Start SSH and select an available relay
+      - name: Start SSH and requested transport
         timeout-minutes: 3
+        env:
+          REQUESTED_TRANSPORT: ${{ inputs.transport || 'iroh' }}
         run: bash scripts/runner.sh
 
       - name: Publish endpoint and host public key
@@ -90,6 +97,7 @@ jobs:
         run: |
           mkdir -m 700 .runraft
           cp "$RUNNER_TEMP/smoke_key" .runraft/id_ed25519
+          cp "$RUNNER_TEMP/runraft/iroh-ssh" .runraft/iroh-ssh
           python3 - <<'PY'
           import json, os, sys
           from pathlib import Path
@@ -112,6 +120,8 @@ jobs:
             fi
             sleep 2
           done
-          test ! -f "$RUNNER_TEMP/runraft/bore.log" || cat "$RUNNER_TEMP/runraft/bore.log"
+          for log in "$RUNNER_TEMP/runraft/"{iroh,bore,sshd}.log; do
+            if test -f "$log"; then sudo cat "$log"; fi
+          done
           echo "Tunnel stopped" >&2
           exit 1
