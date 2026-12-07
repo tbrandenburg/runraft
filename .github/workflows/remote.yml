@@ -72,7 +72,7 @@ jobs:
           [[ "$REQUESTED_KEY" != *$'\n'* && "$REQUESTED_KEY" != *$'\r'* ]]
           printf 'SESSION_ID=%s\nPUBLIC_KEY=%s\n' "$REQUESTED_SESSION" "$REQUESTED_KEY" >> "$GITHUB_ENV"
 
-      - name: Start SSH and Bore
+      - name: Start SSH and select an available relay
         timeout-minutes: 3
         run: bash scripts/runner.sh
 
@@ -88,19 +88,23 @@ jobs:
         timeout-minutes: 1
         if: github.event_name == 'push'
         run: |
-          dir="$RUNNER_TEMP/runraft"
-          port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$dir/endpoint.json")
-          printf 'runraft-smoke %s\n' "$(cut -d' ' -f1,2 "$dir/host_key.pub")" > "$dir/known_hosts"
-          ssh -F /dev/null -p "$port" -i "$RUNNER_TEMP/smoke_key" \
-            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o HostKeyAlias=runraft-smoke -o UserKnownHostsFile="$dir/known_hosts" \
-            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 \
-            runner@bore.pub 'test "$(id -un)" = runner && test "$(sudo -n id -u)" = 0 && python3 --version'
+          mkdir -m 700 .runraft
+          cp "$RUNNER_TEMP/smoke_key" .runraft/id_ed25519
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import runraft
+          os.umask(0o077)
+          data = json.loads((Path(os.environ["RUNNER_TEMP"]) / "runraft" / "endpoint.json").read_text())
+          runraft.configure(data, {"id": os.environ["SESSION_ID"], "run_id": os.environ["GITHUB_RUN_ID"]})
+          PY
+          ssh -F .runraft/ssh_config runraft 'test "$(id -un)" = runner && test "$(sudo -n id -u)" = 0 && python3 --version'
 
       - name: Keep remote available until cancelled or timed out
         if: github.event_name == 'workflow_dispatch'
         run: |
-          pid=$(cat "$RUNNER_TEMP/runraft/bore.pid")
+          pid=$(cat "$RUNNER_TEMP/runraft/tunnel.pid")
           while kill -0 "$pid" 2>/dev/null; do
             if (( $(date +%s) >= RUNRAFT_DEADLINE )); then
               echo "Requested session lifetime reached"
@@ -108,6 +112,6 @@ jobs:
             fi
             sleep 2
           done
-          cat "$RUNNER_TEMP/runraft/bore.log"
+          test ! -f "$RUNNER_TEMP/runraft/bore.log" || cat "$RUNNER_TEMP/runraft/bore.log"
           echo "Tunnel stopped" >&2
           exit 1

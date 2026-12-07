@@ -41,6 +41,21 @@ class SessionTests(unittest.TestCase):
             self.assertTrue(host["ansible_become"])
             self.assertEqual(host["ansible_host"], "runraft")
 
+    def test_serveo_configuration(self):
+        relay_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"
+        endpoint = dict(self.endpoint, transport="serveo", host="runraft-" + self.session["id"],
+                        port=22, relay_key=relay_key)
+        with self.assertRaises(RuntimeError):
+            rr.validate_metadata(endpoint, self.session)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            with patch.object(rr, "STATE", path), patch.object(rr, "SERVEO_FINGERPRINT", rr.relay_fingerprint(relay_key)):
+                rr.configure(endpoint, self.session)
+            config = (path / "ssh_config").read_text()
+            self.assertIn("ProxyJump runraft-relay", config)
+            self.assertIn("Port 443", config)
+            self.assertIn("[serveo.net]:443 " + relay_key, (path / "relay_known_hosts").read_text())
+
     def test_origin_https_and_ssh(self):
         for origin in ("https://github.com/owner/fork.git", "git@github.com:owner/fork.git"):
             with patch.object(rr, "run", return_value=origin):

@@ -69,7 +69,7 @@ task down
 
 1. The controller detects its GitHub repository from the Git origin and generates a temporary Ed25519 key pair.
 2. It dispatches the workflow on the fork's default branch, sending only the public key and a random session identifier.
-3. An Ubuntu 24.04 runner starts a key-only OpenSSH server on loopback and establishes a TCP tunnel through the public [Bore](https://github.com/ekzhang/bore) relay.
+3. An Ubuntu 24.04 runner starts a key-only OpenSSH server on loopback and establishes a TCP tunnel through the public [Bore](https://github.com/ekzhang/bore) relay, or falls back to [Serveo](https://serveo.net/docs/) private SSH forwarding on port 443.
 4. A GitHub Actions artifact publishes only the endpoint, session/run identifiers and SSH host public key. The controller downloads it during the workflow.
 5. The controller generates a local SSH configuration and Ansible inventory, pins the host key, then probes SSH before reporting readiness.
 6. Cancellation or the job deadline destroys the VM and its SSH server. `task down` also removes the local session.
@@ -78,8 +78,8 @@ task down
 
 ## Limitations and troubleshooting
 
-- Early MVP: Linux/macOS controller, one Ubuntu x86-64 runner, one public relay. End-to-end compatibility and six-hour reliability still need verification.
-- Bore's anonymous relay is best effort. A tunnel failure ends the job; automatic reconnection and fallback transports are not implemented.
+- Early MVP: Linux/macOS controller, one Ubuntu x86-64 runner, two best-effort anonymous relays. End-to-end compatibility and six-hour reliability still need verification.
+- Both anonymous relays are best effort. Startup falls back from Bore to Serveo, but a tunnel failure during an established session ends the job. Automatic reconnection is not implemented. Serveo's relay host key is pinned to its documented Ed25519 fingerprint.
 - GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
 - RunRaft dispatches the workflow on the default branch. Commit changes to that branch before using them remotely.
 - If provisioning fails or is interrupted, local state is retained. Use `task status` and `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.

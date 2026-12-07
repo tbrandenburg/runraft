@@ -41,29 +41,65 @@ sudo install -d -m 0755 /run/sshd
 sudo /usr/sbin/sshd -t -f "$dir/sshd_config"
 sudo /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
 
-version=v0.6.0
-curl -fsSL --retry 3 \
-  "https://github.com/ekzhang/bore/releases/download/$version/bore-$version-x86_64-unknown-linux-musl.tar.gz" \
-  -o "$dir/bore.tar.gz"
-tar -xzf "$dir/bore.tar.gz" -C "$dir"
-test -x "$dir/bore"
-NO_COLOR=1 RUST_LOG=info nohup "$dir/bore" local 22222 --local-host 127.0.0.1 --to bore.pub \
-  >"$dir/bore.log" 2>&1 </dev/null &
-pid=$!
-printf '%s\n' "$pid" > "$dir/bore.pid"
-port=""
-for ((i=0;i<30;i++)); do
-  kill -0 "$pid" || { cat "$dir/bore.log"; exit 1; }
-  port=$(sed -nE 's/.*listening at bore\.pub:([0-9]+).*/\1/p' "$dir/bore.log" | head -n1)
-  [[ -n "$port" ]] && break
-  sleep 1
-done
-if [[ ! "$port" =~ ^[0-9]+$ ]]; then
+start_bore() {
+  local version=v0.6.0 pid port
+  curl -fsSL --retry 1 --max-time 25 \
+    "https://github.com/ekzhang/bore/releases/download/$version/bore-$version-x86_64-unknown-linux-musl.tar.gz" \
+    -o "$dir/bore.tar.gz" || return 1
+  tar -xzf "$dir/bore.tar.gz" -C "$dir" || return 1
+  test -x "$dir/bore" || return 1
+  NO_COLOR=1 RUST_LOG=info nohup "$dir/bore" local 22222 --local-host 127.0.0.1 --to bore.pub \
+    >"$dir/bore.log" 2>&1 </dev/null &
+  pid=$!
+  for ((i=0;i<15;i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      cat "$dir/bore.log"
+      return 1
+    fi
+    port=$(sed -nE 's/.*listening at bore\.pub:([0-9]+).*/\1/p' "$dir/bore.log" | head -n1)
+    if [[ "$port" =~ ^[0-9]+$ ]]; then
+      printf '%s\n' "$pid" > "$dir/tunnel.pid"
+      export TRANSPORT=bore ENDPOINT_HOST=bore.pub ENDPOINT_PORT="$port"
+      return 0
+    fi
+    sleep 1
+  done
+  kill "$pid" 2>/dev/null || true
   cat "$dir/bore.log"
-  echo "Bore endpoint unavailable" >&2
-  exit 1
+  return 1
+}
+
+start_serveo() {
+  local key actual control_output pid
+  local expected='SHA256:GnmVK+70U6GqbupoV+gg7LnHHUsW1IjrK0cLqvDJxIk'
+  key=$(ssh-keyscan -T 10 -p 443 -t ed25519 serveo.net 2>/dev/null | awk '$2=="ssh-ed25519" && !found++ {print $2, $3}') || return 1
+  [[ -n "$key" ]] || { echo "Could not obtain Serveo host key" >&2; return 1; }
+  printf '%s\n' "$key" > "$dir/relay.pub"
+  printf '[serveo.net]:443 %s\n' "$key" > "$dir/relay_known_hosts"
+  actual=$(ssh-keygen -lf "$dir/relay.pub" | awk 'NR==1 {print $2}') || return 1
+  [[ "$actual" == "$expected" ]] || { echo "Serveo host key fingerprint mismatch" >&2; return 1; }
+  local alias="runraft-$SESSION_ID"
+  local socket="$dir/serveo.sock"
+  local -a opts=(-F /dev/null -p 443 -l runraft -o BatchMode=yes
+    -o PreferredAuthentications=none -o PubkeyAuthentication=no
+    -o IdentityAgent=none -o StrictHostKeyChecking=yes
+    -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$dir/relay_known_hosts"
+    -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=10)
+  ssh "${opts[@]}" -M -S "$socket" -fNT \
+    -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+    -R "$alias:22:127.0.0.1:22222" serveo.net || return 1
+  control_output=$(ssh "${opts[@]}" -S "$socket" -O check serveo.net 2>&1) || return 1
+  pid=$(sed -nE 's/.*pid=([0-9]+).*/\1/p' <<< "$control_output")
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$pid" > "$dir/tunnel.pid"
+  export TRANSPORT=serveo ENDPOINT_HOST="$alias" ENDPOINT_PORT=22 RELAY_KEY="$key"
+}
+
+if ! start_bore; then
+  echo "Bore unavailable; trying Serveo private SSH"
+  start_serveo || { echo "No anonymous transport available" >&2; exit 1; }
 fi
-export ENDPOINT_PORT="$port"
+
 python3 - <<'PY'
 import json
 import os
@@ -71,9 +107,12 @@ from pathlib import Path
 directory = Path(os.environ["RUNNER_TEMP"]) / "runraft"
 key = " ".join((directory / "host_key.pub").read_text().split()[:2])
 data = {"session": os.environ["SESSION_ID"], "run_id": os.environ["GITHUB_RUN_ID"],
-        "host": "bore.pub", "port": int(os.environ["ENDPOINT_PORT"]),
+        "transport": os.environ["TRANSPORT"], "host": os.environ["ENDPOINT_HOST"],
+        "port": int(os.environ["ENDPOINT_PORT"]),
         "user": "runner", "host_key": key}
+if data["transport"] == "serveo":
+    data["relay_key"] = os.environ["RELAY_KEY"]
 (directory / "endpoint.json").write_text(json.dumps(data) + "\n")
-print("SSH endpoint:", data["host"], data["port"])
+print("SSH endpoint:", data["transport"], data["host"], data["port"])
 print("Host public key:", key)
 PY

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Small, dependency-free lifecycle helper for the RunRaft Taskfile."""
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,12 @@ STATE = ROOT / ".runraft"
 SESSION = STATE / "session.json"
 WORKFLOW = "remote.yml"
 RELAY = "bore.pub"
+SERVEO_FINGERPRINT = "SHA256:GnmVK+70U6GqbupoV+gg7LnHHUsW1IjrK0cLqvDJxIk"
+
+
+def relay_fingerprint(key):
+    blob = base64.b64decode(key.split()[1], validate=True)
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
 def run(*args, capture=True, **kwargs):
@@ -73,8 +81,22 @@ def view(session):
 def validate_metadata(data, session):
     if data.get("session") != session["id"] or str(data.get("run_id")) != str(session["run_id"]):
         raise RuntimeError("Artifact does not match this session/run.")
-    if data.get("host") != RELAY or data.get("user") != "runner":
-        raise RuntimeError("Unexpected SSH endpoint.")
+    transport = data.get("transport", "bore")
+    if data.get("user") != "runner":
+        raise RuntimeError("Unexpected SSH user.")
+    if transport == "bore":
+        if data.get("host") != RELAY:
+            raise RuntimeError("Unexpected Bore endpoint.")
+    elif transport == "serveo":
+        if data.get("host") != "runraft-" + session["id"] or data.get("port") != 22:
+            raise RuntimeError("Unexpected Serveo endpoint.")
+        relay_key = data.get("relay_key", "")
+        if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", relay_key):
+            raise RuntimeError("Invalid relay host key.")
+        if relay_fingerprint(relay_key) != SERVEO_FINGERPRINT:
+            raise RuntimeError("Serveo host key fingerprint mismatch.")
+    else:
+        raise RuntimeError("Unsupported transport.")
     if type(data.get("port")) is not int or not 1 <= data["port"] <= 65535:
         raise RuntimeError("Invalid SSH port.")
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}", data.get("host_key", "")):
@@ -93,7 +115,7 @@ def configure(data, session):
     alias = "runraft-" + session["id"]
     (STATE / "known_hosts").write_text(alias + " " + data["host_key"] + "\n")
     config = STATE / "ssh_config"
-    config.write_text("\n".join([
+    lines = [
         "Host runraft", "  HostName " + data["host"], "  Port " + str(data["port"]),
         "  User runner", "  HostKeyAlias " + alias,
         "  IdentityFile " + ssh_quote(STATE / "id_ed25519"),
@@ -102,7 +124,20 @@ def configure(data, session):
         "  IdentitiesOnly yes", "  BatchMode yes", "  PasswordAuthentication no",
         "  ConnectTimeout 10", "  ServerAliveInterval 20", "  ServerAliveCountMax 3",
         "  HostKeyAlgorithms ssh-ed25519", ""
-    ]))
+    ]
+    if data.get("transport") == "serveo":
+        lines.insert(1, "  ProxyJump runraft-relay")
+        (STATE / "relay_known_hosts").write_text("[serveo.net]:443 " + data["relay_key"] + "\n")
+        lines.extend([
+            "Host runraft-relay", "  HostName serveo.net", "  Port 443",
+            "  User runraft", "  BatchMode yes", "  PreferredAuthentications none",
+            "  PubkeyAuthentication no", "  IdentityAgent none",
+            "  StrictHostKeyChecking yes", "  GlobalKnownHostsFile /dev/null",
+            "  UserKnownHostsFile " + ssh_quote(STATE / "relay_known_hosts"),
+            "  HostKeyAlgorithms ssh-ed25519", "  ConnectTimeout 10",
+            "  ServerAliveInterval 20", "  ServerAliveCountMax 3", ""
+        ])
+    config.write_text("\n".join(lines))
     inventory = {"all": {"hosts": {"runraft": {
         "ansible_host": "runraft", "ansible_user": "runner",
         "ansible_connection": "ssh", "ansible_become": True,
