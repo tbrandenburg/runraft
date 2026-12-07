@@ -85,3 +85,18 @@ The artifact exchange worked while both jobs were active.
 
 Corrective decision: use Iroh by default, keep conventional transports
 explicitly experimental, and run the actual Taskfile nested-dispatch lifecycle.
+
+## Resolution and residual risk
+
+The corrective architecture was verified by full Taskfile integration run
+47909258095 (success) with target 47909421565 (cancelled by the controller).
+Nine unit tests and the SSH smoke test passed. Provisioning, remote command,
+sudo, Ansible ping/command, SCP/SFTP and cleanup all passed. This closes the
+MVP transport blocker through an independently validated replacement, not
+through a confirmed repair of Bore or Serveo. The underlying causes of the
+Bore timeout and earlier Serveo key-exchange failure remain unresolved;
+those transports are explicitly experimental.
+
+See https://github.com/tbrandenburg/runraft/actions/runs/47909258095.
+Six-hour operation, cross-platform usability and repeated-run reliability
+are not established by this short acceptance test.

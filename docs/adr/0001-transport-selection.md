@@ -79,3 +79,22 @@ Use the same pinned upstream 0.2.12 binary for both ends, with Linux x86-64,
 Linux ARM64 and Apple Silicon macOS asset digests from GitHub release metadata.
 Only Linux x86-64 has live test evidence. Do not fetch a mutable latest release.
 Retain strict verification and fail closed on mismatches.
+
+## MVP acceptance evidence
+
+Full nested-dispatch integration passed on Linux x86-64:
+https://github.com/tbrandenburg/runraft/actions/runs/47909258095.
+All nine unit tests passed, as did the target smoke test. The controller used
+the actual Taskfile, installed its checksum-verified transport, provisioned
+a distinct GitHub runner, discovered its endpoint, verified SSH, exercised
+sudo, Ansible ping/command and SCP/SFTP, and cancelled the target. GitHub
+confirmed the target ended: https://github.com/tbrandenburg/runraft/actions/runs/47909421565.
+
+The observed dispatch-to-ready time was approximately 20 seconds in this
+single integration run; it is not a performance guarantee.
+
+Remaining gates: fresh-fork usability, Linux ARM64/macOS ARM64 validation,
+negative authentication/host-key tests, repeated sessions, sustained transfer
+and latency/reconnection measurements, and duration testing up to the
+permitted six-hour job maximum. Iroh's public relay/discovery services remain
+external dependencies without an established RunRaft availability guarantee.

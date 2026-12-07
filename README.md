@@ -78,7 +78,7 @@ task down
 
 ## Limitations and troubleshooting
 
-- The [Iroh two-runner proof of concept](https://github.com/tbrandenburg/runraft/actions/runs/47908471777) passed native SSH, sudo, SCP/SFTP and Ansible ping. Full Taskfile-driven provisioning with Iroh is being validated. Six-hour reliability is not yet demonstrated.
+- The [Iroh two-runner proof of concept](https://github.com/tbrandenburg/runraft/actions/runs/47908471777) passed native SSH, sudo, SCP/SFTP and Ansible ping. The [full Taskfile-driven cross-runner integration](https://github.com/tbrandenburg/runraft/actions/runs/47909258095) also passed, including provisioning, SSH, sudo, Ansible, file transfer and cancellation. Six-hour reliability is not yet demonstrated.
 - Iroh is the default, with optional experimental transports selected explicitly using `task up TRANSPORT=bore` or `task up TRANSPORT=serveo`. Both previously failed in CI and are not recommended defaults. No automatic cross-transport failover or reconnection is implemented.
 - Intel macOS and Windows controllers are not supported by this pinned binary set. Other transports may work on Linux/macOS but remain experimental.
 - GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
