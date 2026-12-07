@@ -10,50 +10,81 @@
 
 ---
 
-RunRaft aims to turn GitHub Actions runners into disposable remote development and integration-testing environments accessible through standard SSH and Ansible.
+RunRaft provisions a GitHub Actions runner as a disposable remote environment for development and integration testing of the associated software project. Access it using standard OpenSSH and Ansible.
 
-## Design goals
+## Quick start
 
-- **Fork and run:** no repository secrets, third-party accounts, purchased domains or dedicated relay servers required for the default transport.
-- **Native SSH:** standard OpenSSH connectivity, remote commands, SCP, SFTP and Ansible.
-- **Ephemeral by design:** provision a runner when needed and destroy it after testing.
-- **Simple lifecycle:** manage remote environments from a small local CLI.
-- **Portable transports:** replaceable tunnel backends, without coupling the project to one relay provider.
-- **Secure defaults:** per-session SSH keys, verified host keys, least-privilege workflow permissions and explicit workflow dispatch.
+Requirements on a Linux or macOS controller:
 
-## Proposed CLI
+- [Go Task](https://taskfile.dev/installation/)
+- [GitHub CLI](https://cli.github.com/) (authenticated with permission to dispatch workflows)
+- Git, Python 3.9+ and OpenSSH (`ssh`, `ssh-keygen`)
+- Ansible, optional for configuration management
 
-The following interface is a design sketch, not an implemented command set.
+Fork this repository on GitHub (unless you already have write access), then clone **your fork**. Enable Actions on the fork in the GitHub UI if GitHub requires it. No third-party accounts, manually configured repository secrets, registered SSH keys or purchased domains are needed.
 
 ```sh
-runraft up
-runraft ssh
-runraft exec uname -a
-runraft inventory
-runraft status
-runraft down
+gh auth login
+git clone https://github.com/YOUR-USERNAME/runraft.git
+cd runraft
+task up
+task ssh
 ```
 
-Ansible integration is intended to be straightforward:
+The default session lifetime is 60 minutes. For a longer integration test:
 
 ```sh
-ansible-playbook -i "$(runraft inventory)" site.yml
+task up TIMEOUT=360
 ```
 
-## How it will work
+The limit includes provisioning time. Only one active session per local checkout is supported. Use `task down` when done.
 
-1. Dispatch a workflow in a repository you control using your existing GitHub authentication.
-2. Start a disposable GitHub-hosted runner and configure key-only OpenSSH.
-3. Establish an outbound tunnel through a supported relay and discover the SSH endpoint.
-4. Generate a local SSH configuration and Ansible inventory, with host-key verification.
-5. Connect, develop and test; cancel the workflow when finished.
+## Commands
 
-A registration-free transport is the preferred default. Serveo, Bore and other alternatives are candidates to evaluate, not confirmed production dependencies.
+| Command | Description |
+| --- | --- |
+| `task` | List tasks |
+| `task up` | Provision and verify SSH access |
+| `task status` | Show workflow status and URL |
+| `task ssh` | Open an interactive shell |
+| `task exec -- uname -a` | Run a command remotely |
+| `task inventory` | Print the generated inventory path |
+| `task ansible -- -m ping` | Run an Ansible ad-hoc command |
+| `task playbook -- site.yml` | Apply an Ansible playbook |
+| `task down` | Cancel the workflow and remove local state |
+| `task test` | Run local unit and shell syntax tests |
 
-## Status
+Example:
 
-Early concept / pre-alpha. The CLI, workflow and transport integration have not been implemented or tested yet.
+```sh
+task up
+task exec -- sudo -n id
+task ansible -- -m ping
+task ansible -- -m command -a 'uname -a'
+ansible-playbook -i "$(task inventory)" site.yml
+task down
+```
 
-GitHub-hosted jobs are subject to execution limits (normally up to six hours per job), availability, billing and applicable usage policies. Anonymous relays may impose independent limits or disconnect. RunRaft is intended for development and testing of the associated software project, not general-purpose VPS hosting or circumventing platform restrictions.
+## How it works
+
+1. The controller detects its GitHub repository from the Git origin and generates a temporary Ed25519 key pair.
+2. It dispatches the workflow on the fork's default branch, sending only the public key and a random session identifier.
+3. An Ubuntu 24.04 runner starts a key-only OpenSSH server on loopback and establishes a TCP tunnel through the public [Bore](https://github.com/ekzhang/bore) relay.
+4. A GitHub Actions artifact publishes only the endpoint, session/run identifiers and SSH host public key. The controller downloads it during the workflow.
+5. The controller generates a local SSH configuration and Ansible inventory, pins the host key, then probes SSH before reporting readiness.
+6. Cancellation or the job deadline destroys the VM and its SSH server. `task down` also removes the local session.
+
+`.runraft/` is git-ignored and contains private local session state. Never share it. The private key is never passed to GitHub. The public TCP endpoint can be discovered by others; access is protected by key-only SSH and strict host-key verification, not by endpoint secrecy.
+
+## Limitations and troubleshooting
+
+- Early MVP: Linux/macOS controller, one Ubuntu x86-64 runner, one public relay. End-to-end compatibility and six-hour reliability still need verification.
+- Bore's anonymous relay is best effort. A tunnel failure ends the job; automatic reconnection and fallback transports are not implemented.
+- GitHub authentication and write access to the fork are required for cloud provisioning; a clone without GitHub access cannot dispatch a runner.
+- RunRaft dispatches the workflow on the default branch. Commit changes to that branch before using them remotely.
+- If provisioning fails or is interrupted, local state is retained. Use `task status` and `task down`. If no run can be found, confirm in GitHub Actions that no matching workflow is active before removing `.runraft/` manually.
+- Do not rerun an old remote workflow: start a new session with a fresh key instead.
+- Pushes to the main branch changing the runner workflow/bootstrap trigger a bounded (five-minute maximum) SSH relay smoke test with its own ephemeral key. Unit and syntax checks run separately.
+- GitHub and the relay impose independent limits. Public runners may be free, while private repositories consume compute and artifact quotas. Do not use RunRaft for general-purpose VPS hosting, unrelated workloads or circumventing platform restrictions.
 
 See [GitHub Actions usage limits](https://docs.github.com/en/actions/reference/limits) and [GitHub's additional product terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features).
