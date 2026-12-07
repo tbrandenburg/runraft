@@ -5,14 +5,14 @@ set -euo pipefail
 # Assert rather than silently repair shared descriptors. This identifies the
 # first stage that corrupts the controller's standard streams.
 check_fds() {
-  python3 - "$1" <<'PY'
+  python3 -c '
 import os
 import sys
 flags = [os.get_blocking(fd) for fd in (0, 1, 2)]
 print(f"FD_CHECK {sys.argv[1]}: {flags}", flush=True)
 if not all(flags):
     raise SystemExit("Unexpected nonblocking controller stream")
-PY
+' "$1"
 }
 # These test commands never consume input. Do not expose the parent shell's
 # stdin to SSH, especially when deliberately interrupting the connection.
@@ -130,8 +130,8 @@ if [[ "${TEST_RECOVERY:-1}" == 1 ]]; then
   old_pid=$(remote -F .runraft/ssh_config runraft 'cat "$HOME/work/_temp/runraft/tunnel.pid"')
   [[ "$old_pid" =~ ^[0-9]+$ ]]
   # SSH may be disconnected by the intentional transport failure.
-  set +e
   check_fds before-fault
+  set +e
   timeout 40s ssh -n -F .runraft/ssh_config runraft "kill -TERM $old_pid" \
       </dev/null >"$scratch/fault.log" 2>&1
   rc=$?
