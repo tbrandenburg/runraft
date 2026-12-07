@@ -1,0 +1,73 @@
+name: RunRaft cross-runner integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/integration.yml'
+      - '.github/workflows/remote.yml'
+      - 'scripts/**'
+      - 'Taskfile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runraft-integration-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install Task and Ansible
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/go-task/task/v3/cmd/task@v3.44.1
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install 'ansible-core~=2.19.0'
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+
+      - name: Provision a separate target runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          task test
+          task up TIMEOUT=8
+          task status
+
+      - name: Verify native SSH, remote identity, sudo and Ansible
+        run: |
+          task exec -- uname -a
+          controller_id=$(cat /etc/machine-id)
+          target_id=$(ssh -F .runraft/ssh_config runraft cat /etc/machine-id)
+          test -n "$target_id"
+          test "$controller_id" != "$target_id"
+          echo "Verified distinct controller and target machines"
+          test "$(ssh -F .runraft/ssh_config runraft sudo -n id -u)" = 0
+          task ansible -- -m ping
+          task ansible -- -m command -a 'id -u'
+          printf 'runraft-sftp-smoke\n' > "$RUNNER_TEMP/sftp-test"
+          scp -F .runraft/ssh_config "$RUNNER_TEMP/sftp-test" runraft:/tmp/runraft-sftp-test
+          scp -F .runraft/ssh_config runraft:/tmp/runraft-sftp-test "$RUNNER_TEMP/sftp-return"
+          cmp "$RUNNER_TEMP/sftp-test" "$RUNNER_TEMP/sftp-return"
+          ssh -F .runraft/ssh_config runraft rm -f /tmp/runraft-sftp-test
+
+      - name: Cancel target even if a test failed
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if test -f .runraft/session.json; then
+            task down
+          fi
