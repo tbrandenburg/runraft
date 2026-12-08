@@ -10,18 +10,26 @@ case "$mode" in
   --live) mode=live ;;
   *) echo "Usage: bash examples/agents/run.sh [--synthetic|--live]" >&2; exit 2 ;;
 esac
-# Keep the token a non-exported shell variable, not Dagu/gh/Task environment.
+# OpenAI is the default. Select Copilot explicitly when needed.
+provider="${RUNRAFT_AGENT_PROVIDER:-openai}"
+case "$provider" in
+  openai) credential=OPENAI_API_KEY ;;
+  github-copilot) credential=GITHUB_COPILOT_OAUTH_TOKEN ;;
+  *) echo "Unsupported provider" >&2; exit 2 ;;
+esac
+# Keep the selected credential in a non-exported variable, never Dagu/gh/Task.
 unset token
-# Prevent an inherited export attribute on a shell variable named token.
 token=""
 if [[ "$mode" = live ]]; then
-  token="${GITHUB_COPILOT_OAUTH_TOKEN:?Supply your authorized upstream Copilot OAuth token locally}"
-  test -n "${RUNRAFT_AGENT_MODEL:?Set a full github-copilot/model identifier}"
-  case "$RUNRAFT_AGENT_MODEL" in github-copilot/*) ;; *) exit 2 ;; esac
-else
+  token="${!credential:-}"
+  test -n "$token" || { echo "Supply $credential locally" >&2; exit 2; }
+  test -n "${RUNRAFT_AGENT_MODEL:?Set a full provider/model identifier}"
+  case "$RUNRAFT_AGENT_MODEL" in "$provider/"?*) ;; *) echo "Model must match selected provider" >&2; exit 2 ;; esac
+fi
+unset OPENAI_API_KEY GITHUB_COPILOT_OAUTH_TOKEN
+if [[ "$mode" = synthetic ]]; then
   token="synthetic-runraft-$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
 fi
-unset GITHUB_COPILOT_OAUTH_TOKEN
 case "$token" in *$'\n'*|*$'\r'*) echo "Expected a single-line token" >&2; exit 2 ;; esac
 # Never adopt or cancel someone else's existing named session.
 for n in agent-1 agent-2; do
@@ -59,7 +67,7 @@ git bundle create "$out/base.bundle" HEAD
 for n in agent-1 agent-2; do
   task exec NAME="$n" -- bash -c "$(cat examples/agents/install-worker.sh)" </dev/null
   printf '%s\n' "$token" |
-    task exec NAME="$n" -- bash -c "$(cat examples/agents/bootstrap.sh)"
+    task exec NAME="$n" -- bash -c "$(cat examples/agents/bootstrap.sh)" sh "$provider"
   scp -F ".runraft/instances/$n/ssh_config" "$out/base.bundle" \
     runraft:.runraft-agent-example/base.bundle </dev/null
   task exec NAME="$n" -- bash -c '
@@ -81,4 +89,4 @@ env -i HOME="$HOME" PATH="$PATH" DAGU_HOME="$DAGU_HOME" "$dagu_bin" validate "$d
 env -i HOME="$HOME" PATH="$PATH" DAGU_HOME="$DAGU_HOME" "$dagu_bin" start "$dag"
 test -f "$out/agent-1.patch"
 test -f "$out/agent-2.patch"
-echo "AGENTS_PASS: completed $mode workflow; private results: $out"
+echo "AGENTS_PASS: completed $mode $provider workflow; private results: $out"

@@ -6,7 +6,7 @@ on the controller; OpenCode and Credenvoy run on fresh Linux x86_64 workers.
 No extra relay, private networking, remote Dagu service or GitHub write
 credential on the workers is required.
 
-Pinned assets: Credenvoy v0.2.0 standalone Python, OpenCode v1.19.6
+Pinned assets: Credenvoy v0.2.0 standalone Python, OpenCode v2.4.6
 baseline Linux binary, Dagu v2.28.1 Linux binary. Each download is checked
 against the release asset's SHA-256 digest before execution. If Dagu is
 already on the local PATH, the example uses that installation; use the
@@ -24,7 +24,7 @@ bash examples/agents/run.sh --synthetic
 
 This still needs Internet access for the CI infrastructure and release
 downloads, but does not contact a model provider. It uses a random fake
-token, verifies the exact credential and native file mode without logging
+token, verifies the exact credential and native V2 credential store and database mode without logging
 the value, executes two overlapping Dagu steps and collects two
 deterministic Git patches. The patches are applied to a throwaway clone
 to verify reconciliation. This tests the real released Credenvoy and
@@ -33,13 +33,27 @@ instances on exit.
 
 ## Opt-in live inference (local controller only)
 
-Supply your own authorized upstream GitHub Copilot OAuth token using your
-existing secret manager. Set `RUNRAFT_AGENT_MODEL` to an available full
-OpenCode identifier such as `github-copilot/<model-id>`, then:
+OpenAI API-key authentication is the default. Supply your own authorized
+`OPENAI_API_KEY` through your local secret manager and set
+`RUNRAFT_AGENT_MODEL` to an available full identifier `openai/<model-id>`.
+Then:
 
 ```sh
 bash examples/agents/run.sh --live
 ```
+
+For Copilot, supply `GITHUB_COPILOT_OAUTH_TOKEN` and an available
+`github-copilot/<model-id>` identifier instead:
+
+```sh
+RUNRAFT_AGENT_PROVIDER=github-copilot bash examples/agents/run.sh --live
+```
+
+Both providers use the same Credenvoy V2 native import route. OpenAI
+uses API billing and project/account rate limits; choose a restricted,
+revocable key with an appropriate usage budget. Copilot uses the
+upstream OAuth credential, not an arbitrary GitHub PAT or inference token.
+CI tests both with synthetic credentials and never calls either provider.
 
 The example refuses to reuse agent-1/agent-2. Do not run competing
 lifecycle commands against these names while it is active. Each VM
@@ -49,7 +63,7 @@ The local controller must have room for two additional instances.
 The token travels as a single line through encrypted SSH stdin and is
 temporarily exported only during Credenvoy's native installation.
 No workflow inputs, repository secrets, artifacts, Dagu environment or
-CLI arguments contain the token. The agent's native OAuth store remains
+CLI arguments contain the token. The agent's native credential store remains
 on the VM. **Credenvoy is not a vault**; the agent and anyone with
 sufficient VM access could read it. Use only a trusted controller, code,
 agent and infrastructure, and a credential you are authorized to use
@@ -57,7 +71,7 @@ this way. Do not place production credentials or sensitive code on public
 CI infrastructure. Prompts are not a security sandbox. Revoking the
 original credential remains your responsibility. Reuse across VMs does
 not increase Copilot entitlements and may encounter rate limits or
-refresh issues. No live Copilot entitlement or refresh behavior is
+refresh issues. No live OpenAI or Copilot inference, entitlement or refresh behavior is
 verified by synthetic CI.
 
 Both workers receive the same committed Git bundle without controller
@@ -81,7 +95,9 @@ DAG with an absolute working directory and an explicit allowlist of
 nonsecret settings (HOME, PATH, result directory, mode, commit and model).
 Automatic dotenv loading is disabled. Dagu starts with only HOME, PATH
 and its private DAGU_HOME in its process environment. The preflight step
-checks actual step visibility, tools and absence of GitHub/Copilot tokens
+checks actual step visibility, tools and absence of OpenAI/GitHub/Copilot tokens
 before parallel work. The rendered DAG stays in the private results directory.
 
 The first synthetic run ([48155499096](https://github.com/tbrandenburg/runraft/actions/runs/48155499096)) verified credential delivery and private native auth on both VMs, but Dagu did not inherit RUNRAFT_AGENT_OUTPUT. This correction avoids implicit inheritance; the full regression must pass before claiming end-to-end compatibility.
+
+The earlier successful V1 synthetic run ([48156861806](https://github.com/tbrandenburg/runraft/actions/runs/48156861806)) validated Dagu parallel execution and reconciliation. The V2 upgrade requires new synthetic runs for both providers; historical V1 success is not a V2 compatibility claim.

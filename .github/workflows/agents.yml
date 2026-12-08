@@ -38,7 +38,9 @@ jobs:
       - name: Test released Credenvoy, OpenCode, Dagu and patch collection
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash examples/agents/run.sh --synthetic
+        run: |
+          RUNRAFT_AGENT_PROVIDER=openai bash examples/agents/run.sh --synthetic
+          RUNRAFT_AGENT_PROVIDER=github-copilot bash examples/agents/run.sh --synthetic
       - name: Confirm cancellation
         if: always()
         env:

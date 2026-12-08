@@ -16,6 +16,7 @@ class AgentDagTests(unittest.TestCase):
             "RUNRAFT_AGENT_OUTPUT": "/tmp/private path",
             "RUNRAFT_AGENT_MODE": "synthetic",
             "RUNRAFT_AGENT_BASE": "a" * 40, "RUNRAFT_AGENT_MODEL": "unused",
+            "OPENAI_API_KEY": "synthetic-openai-never-copy",
             "GITHUB_COPILOT_OAUTH_TOKEN": "synthetic-secret-never-copy",
             "GH_TOKEN": "synthetic-github-never-copy",
             "GITHUB_TOKEN": "synthetic-actions-never-copy",
@@ -27,7 +28,7 @@ class AgentDagTests(unittest.TestCase):
         self.assertIn("dotenv: []", result)
         for name in dag.ENV_NAMES:
             self.assertIn("  " + name + ": ", result)
-        for name in ("GITHUB_COPILOT_OAUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        for name in ("OPENAI_API_KEY", "GITHUB_COPILOT_OAUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
             self.assertNotIn(name, result)
             self.assertNotIn(self.env[name], result)
         self.assertIn("depends: [preflight]", result)

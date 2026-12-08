@@ -9,6 +9,7 @@ command -v task >/dev/null
 command -v python3 >/dev/null
 command -v ssh >/dev/null
 command -v git >/dev/null
+test -z "${OPENAI_API_KEY:-}"
 test -z "${GITHUB_COPILOT_OAUTH_TOKEN:-}"
 test -z "${GH_TOKEN:-}"
 test -z "${GITHUB_TOKEN:-}"

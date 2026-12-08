@@ -7,6 +7,7 @@ name="$1"
 role="$2"
 case "$name:$role" in agent-1:documentation|agent-2:tests) ;; *) exit 2 ;; esac
 out="$RUNRAFT_AGENT_OUTPUT"
+test -z "${OPENAI_API_KEY:-}"
 test -z "${GITHUB_COPILOT_OAUTH_TOKEN:-}"
 # Controller monotonic clock records overlap independently of VM clocks.
 python3 -c 'import time; print(time.monotonic())' >"$out/$name.start"
@@ -29,10 +30,11 @@ else
     export PATH="$root/bin:$PATH"
     export XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config"
     export XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
+    export OPENCODE_DB="$root/data/opencode/opencode.db"
     export OPENCODE_DISABLE_AUTOUPDATE=true
     cd "$root/work"
     # Do not publish agent transcripts to the orchestration log.
-    opencode run --model "$1" "$2" >"$root/agent.log" 2>&1
+    opencode run --standalone --model "$1" "$2" >"$root/agent.log" 2>&1
   ' sh "$RUNRAFT_AGENT_MODEL" "$prompt" </dev/null || {
     echo "Agent failed; transcript not published" >&2; exit 1;
   }
