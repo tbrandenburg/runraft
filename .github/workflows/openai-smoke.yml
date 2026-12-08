@@ -1,0 +1,46 @@
+name: OpenCode V2 live OpenAI smoke
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "OpenCode model identifier (billable OpenAI request)"
+        required: true
+        type: string
+        default: "openai/gpt-5-mini"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runraft-openai-smoke-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    # Never run credential-bearing code from PRs or alternate branches.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Task
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/go-task/task/v3/cmd/task@v3.44.1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Live inference (one short-lived VM, no agent edits)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          RUNRAFT_AGENT_MODEL: ${{ inputs.model }}
+        run: bash examples/agents/smoke-openai.sh
+      - name: Confirm cancellation
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: task down NAME=openai-smoke

@@ -101,3 +101,27 @@ before parallel work. The rendered DAG stays in the private results directory.
 The first synthetic run ([48155499096](https://github.com/tbrandenburg/runraft/actions/runs/48155499096)) verified credential delivery and private native auth on both VMs, but Dagu did not inherit RUNRAFT_AGENT_OUTPUT. This correction avoids implicit inheritance; the full regression must pass before claiming end-to-end compatibility.
 
 The earlier successful V1 synthetic run ([48156861806](https://github.com/tbrandenburg/runraft/actions/runs/48156861806)) validated Dagu parallel execution and reconciliation. The V2 upgrade requires new synthetic runs for both providers; historical V1 success is not a V2 compatibility claim.
+
+## Manually triggered live OpenAI smoke test
+
+Set the repository Actions secret `OPENAI_API_KEY` using GitHub settings
+or `gh secret set OPENAI_API_KEY`. Never enter the key as a dispatch input.
+Run the **OpenCode V2 live OpenAI smoke** workflow on main via the Actions
+UI, or from the checkout:
+
+```sh
+gh workflow run openai-smoke.yml --ref main -f model=openai/gpt-5-mini
+```
+
+Select a model available to your API project. This is intentionally a
+small, billable inference test, not the autonomous coding workflow.
+One disposable VM (10-minute lifetime) installs the pinned binaries and
+uses Credenvoy to import the actual secret. OpenCode receives a fixed
+nonce response challenge in an empty workspace, with no auto-permission
+flags. The request process is limited to 120 seconds plus termination
+grace. A successful response must match the nonce with no tool events.
+No raw model transcript or credential export is published. Cancellation
+is checked on exit and by a final workflow step. Routine push/PR CI
+remains synthetic and does not receive this secret. A single smoke
+request does not validate multi-agent live coding or impose a hard API
+spend ceiling; use a restricted, revocable project key and usage controls.
