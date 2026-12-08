@@ -1,3 +1,4 @@
 .runraft/
 __pycache__/
 *.pyc
+.agent-results.*/

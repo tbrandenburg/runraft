@@ -1,0 +1,48 @@
+name: RunRaft agent example
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'examples/agents/**'
+      - '.github/workflows/agents.yml'
+      - 'scripts/**'
+      - 'Taskfile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runraft-agents-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Task
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/go-task/task/v3/cmd/task@v3.44.1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check shell syntax
+        run: |
+          for f in examples/agents/*.sh; do bash -n "$f"; done
+      - name: Test released Credenvoy, OpenCode, Dagu and patch collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash examples/agents/run.sh --synthetic
+      - name: Confirm cancellation
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          task down NAME=agent-1
+          task down NAME=agent-2

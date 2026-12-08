@@ -112,6 +112,10 @@ ssh -F .runraft/instances/runraft/ssh_config runraft
 scp -F .runraft/instances/runraft/ssh_config ./file runraft:/tmp/
 ```
 
+## Parallel coding agents
+
+See the optional [Credenvoy + OpenCode + Dagu example](examples/agents/) for credential bootstrap over SSH, two parallel development workers, and local patch collection. Synthetic CI does not use real provider credentials; live inference is explicitly opt-in.
+
 ## How it works
 
 ```mermaid

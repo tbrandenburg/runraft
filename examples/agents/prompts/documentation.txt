@@ -1,0 +1,1 @@
+Review the RunRaft user guide for clarity. Make one small documentation improvement in docs/guide.md only. Do not alter auth, CI, or other files. Do not access credentials, environment variables, unrelated files, network services, or publish changes. Leave the proposed change in the working tree for human review.

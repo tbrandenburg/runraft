@@ -1,0 +1,1 @@
+Review RunRaft's existing unit tests. Add one focused, offline regression test to tests/test_instances.py only. Do not alter auth, CI, or other files. Do not access credentials, environment variables, unrelated files, network services, or publish changes. Leave the proposed change in the working tree for human review.

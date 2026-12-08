@@ -1,0 +1,14 @@
+description: Two independent RunRaft development workers, followed by patch review
+type: graph
+working_dir: .
+max_active_steps: 2
+steps:
+  - id: documentation
+    run: bash ./worker.sh agent-1 documentation
+    timeout_sec: 1800
+  - id: tests
+    run: bash ./worker.sh agent-2 tests
+    timeout_sec: 1800
+  - id: collect
+    depends: [documentation, tests]
+    run: bash ./collect.sh
