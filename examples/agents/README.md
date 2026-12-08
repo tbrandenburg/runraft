@@ -73,3 +73,15 @@ cancellation cannot be confirmed, inspect `task status`.
 
 All usage must remain associated with the software project and comply
 with GitHub Actions and Copilot usage policies. No token is needed in CI.
+
+### Dagu execution environment
+
+The checked-in DAG is a template. The launcher renders a private per-run
+DAG with an absolute working directory and an explicit allowlist of
+nonsecret settings (HOME, PATH, result directory, mode, commit and model).
+Automatic dotenv loading is disabled. Dagu starts with only HOME, PATH
+and its private DAGU_HOME in its process environment. The preflight step
+checks actual step visibility, tools and absence of GitHub/Copilot tokens
+before parallel work. The rendered DAG stays in the private results directory.
+
+The first synthetic run ([48155499096](https://github.com/tbrandenburg/runraft/actions/runs/48155499096)) verified credential delivery and private native auth on both VMs, but Dagu did not inherit RUNRAFT_AGENT_OUTPUT. This correction avoids implicit inheritance; the full regression must pass before claiming end-to-end compatibility.

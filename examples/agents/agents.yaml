@@ -1,12 +1,17 @@
 description: Two independent RunRaft development workers, followed by patch review
 type: graph
 working_dir: .
+dotenv: []
 max_active_steps: 2
 steps:
+  - id: preflight
+    run: bash ./check-env.sh
   - id: documentation
+    depends: [preflight]
     run: bash ./worker.sh agent-1 documentation
     timeout_sec: 1800
   - id: tests
+    depends: [preflight]
     run: bash ./worker.sh agent-2 tests
     timeout_sec: 1800
   - id: collect

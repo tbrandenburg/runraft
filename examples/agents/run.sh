@@ -11,6 +11,8 @@ case "$mode" in
   *) echo "Usage: bash examples/agents/run.sh [--synthetic|--live]" >&2; exit 2 ;;
 esac
 # Keep the token a non-exported shell variable, not Dagu/gh/Task environment.
+unset token
+# Prevent an inherited export attribute on a shell variable named token.
 token=""
 if [[ "$mode" = live ]]; then
   token="${GITHUB_COPILOT_OAUTH_TOKEN:?Supply your authorized upstream Copilot OAuth token locally}"
@@ -31,6 +33,8 @@ done
 out=$(mktemp -d "$PWD/.agent-results.XXXXXXXX")
 export RUNRAFT_AGENT_OUTPUT="$out" RUNRAFT_AGENT_MODE="$mode"
 export RUNRAFT_AGENT_BASE="$(git rev-parse HEAD)"
+# Synthetic execution has no model dependency, but all DAG settings are explicit.
+if [[ "$mode" = synthetic ]]; then export RUNRAFT_AGENT_MODEL=unused; else export RUNRAFT_AGENT_MODEL; fi
 export DAGU_HOME="$out/dagu-home"
 # A local Dagu installation may be supplied. CI uses the checked release.
 if ! command -v dagu >/dev/null; then
@@ -69,8 +73,12 @@ for n in agent-1 agent-2; do
 done
 unset token
 rm -f "$out/base.bundle"
-dagu validate examples/agents/agents.yaml
-dagu start examples/agents/agents.yaml
+# The Dagu runtime does not implicitly inherit arbitrary controller variables.
+# Render only nonsecret values, then start Dagu with a minimal environment.
+dag=$(python3 examples/agents/render-dag.py)
+dagu_bin=$(command -v dagu)
+env -i HOME="$HOME" PATH="$PATH" DAGU_HOME="$DAGU_HOME" "$dagu_bin" validate "$dag"
+env -i HOME="$HOME" PATH="$PATH" DAGU_HOME="$DAGU_HOME" "$dagu_bin" start "$dag"
 test -f "$out/agent-1.patch"
 test -f "$out/agent-2.patch"
 echo "AGENTS_PASS: completed $mode workflow; private results: $out"
