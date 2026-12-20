@@ -118,8 +118,8 @@ echo "PASS: cold start, reuse, exact argv, exit 42, uncertain state, failed sync
 mkdir -p "$HOME/.local/bin" tests
 ln -s "$cli" "$HOME/.local/bin/runraft"
 export PATH="$HOME/.local/bin:$PATH"
-runraft skill install
-grep -Fxq 'runraft run -- python3 -m unittest discover -s tests' "$HOME/.agents/skills/runraft/SKILL.md"
+runraft skill > "$tmp/instructions"
+grep -Fxq 'runraft run -- python3 -m unittest discover -s tests' "$tmp/instructions"
 cat > tests/test_skill.py <<'PY'
 import sys
 import unittest

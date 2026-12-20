@@ -88,34 +88,16 @@ Use `runraft --help` for the controller options.
 Commands use this checkout's GitHub origin and sessions from any directory.
 `exec` runs remotely without uploading files from the current directory.
 
-### Agent skill
+### Agent instructions
 
-`runraft skill` prints the complete embedded SKILL.md to stdout. It works
-without Python, a worker or network access. An agent can read it directly
-or you can install a copy once for future sessions.
+Ask your agent to run `runraft skill` and follow the printed instructions
+when a remote Linux worker would help. The command writes the embedded
+[SKILL.md](skills/runraft/SKILL.md) to stdout. It leaves agent configuration
+untouched and works offline without Python or a worker.
 
 ```sh
-runraft skill                   # inspect or pipe to another tool
-runraft skill install           # shared location for Codex and OpenCode
-runraft skill install claude    # Claude Code
-runraft skill uninstall         # remove the shared copy
+runraft skill
 ```
-
-Choose one location per agent. OpenCode also reads the shared and Claude
-locations, so a separate OpenCode copy is usually unnecessary.
-
-| Target | User skill file under the home directory |
-| --- | --- |
-| [Codex](https://learn.chatgpt.com/docs/build-skills) (default) | `.agents/skills/runraft/SKILL.md` |
-| [Claude Code](https://code.claude.com/docs/en/skills) (`claude`) | `.claude/skills/runraft/SKILL.md` |
-| [OpenCode](https://opencode.ai/docs/skills/) (`opencode`) | `.config/opencode/skills/runraft/SKILL.md` |
-
-Start a fresh local agent session with `runraft` on PATH. Installation only
-adds instructions. It grants no workspace trust. Use the same target with
-`uninstall` to remove an unchanged copy. Different files, including older
-versions, are preserved. Compare them with `runraft skill` before updating.
-CI checks installation in a temporary home and runs the example against a
-fake worker. Whether an agent chooses the skill depends on the session.
 
 ### Run from a trusted checkout
 
