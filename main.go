@@ -23,6 +23,16 @@ func launch(binary string, args []string) error {
 		return fmt.Errorf("install Python 3.9+ and make python3 available on PATH: %w", err)
 	}
 
+	if len(args) > 0 && args[0] == "run" {
+		return run(python, controller, args[1:])
+	}
+	if len(args) >= 3 && args[0] == "--name" && args[2] == "run" {
+		return run(python, controller, append(args[:2:2], args[3:]...))
+	}
+	if len(args) == 1 && args[0] == "--help" {
+		fmt.Println("runraft run [--name NAME] -- COMMAND [ARG...] (sync a trusted project and run remotely)")
+	}
+
 	// Replace the process so SSH inherits the terminal, signals and exit status.
 	return syscall.Exec(python, append([]string{python, controller}, args...), os.Environ())
 }
@@ -31,6 +41,15 @@ func main() {
 	binary, err := os.Executable()
 	if err == nil {
 		err = launch(binary, os.Args[1:])
+	}
+	if err == nil {
+		return
+	}
+	if exit, ok := err.(*exec.ExitError); ok {
+		if status := exit.Sys().(syscall.WaitStatus); status.Signaled() {
+			os.Exit(128 + int(status.Signal()))
+		}
+		os.Exit(exit.ExitCode())
 	}
 	fmt.Fprintln(os.Stderr, "runraft:", err)
 	os.Exit(1)

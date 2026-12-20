@@ -10,7 +10,8 @@ link="$HOME/.local/bin/runraft"
 repo="$tmp/controller checkout"
 export CALLER="$tmp/other project"
 mkdir -p "$repo/scripts" "$CALLER" "$(dirname "$link")"
-cp main.go go.mod Taskfile.yml "$repo/"
+cp main.go run.go go.mod Taskfile.yml "$repo/"
+cp -R internal "$repo/"
 cp scripts/install.sh "$repo/scripts/"
 cat > "$repo/scripts/instances.py" <<'PY'
 import os

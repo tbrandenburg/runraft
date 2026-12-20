@@ -153,9 +153,12 @@ def main(argv=None):
     parser.add_argument("--count", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--all", choices=("true", "false"), default="false")
-    parser.add_argument("command", choices=("up", "ssh", "exec", "inventory", "status", "down"))
+    parser.add_argument("command", choices=("up", "ensure", "ssh", "exec", "inventory", "status", "down"))
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args(argv)
+    ensure = ns.command == "ensure"
+    if ensure:
+        ns.command = "up"
     if ns.name:
         runraft.validate_name(ns.name)
     if ns.all == "true" and (ns.name or ns.command != "down"):
@@ -178,7 +181,7 @@ def main(argv=None):
                 raise ValueError(f"At most {MAX_INSTANCES} tracked instances per checkout. Stop unused instances first.")
             verify_transport(install=True)
             (BASE / "inventory.json").unlink(missing_ok=True)
-            return batch(targets, "up", str(ns.timeout))
+            return batch(targets, "ensure" if ensure else "up", str(ns.timeout))
         if ns.command == "down":
             if exists:
                 (BASE / "inventory.json").unlink(missing_ok=True)

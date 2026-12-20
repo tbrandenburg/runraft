@@ -23,6 +23,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Install Task and Ansible
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -62,9 +67,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash tests/multi.sh
 
+      - name: Exercise installed run command on a fresh worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/run-live.sh
+
       - name: Cancel target even if a test failed
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          result=failed
+          trap 'echo "Cleanup (expected confirmed termination and no local instances): $result" >> "$GITHUB_STEP_SUMMARY"' EXIT
           task down ALL=true
+          if [[ -d .runraft/instances ]]; then
+            test -z "$(ls -A .runraft/instances)"
+          fi
+          result=passed
