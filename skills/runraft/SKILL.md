@@ -22,13 +22,24 @@ credentials on the user's machine. Account for startup time and Actions usage.
 
 ## Run and iterate
 
-Run from the desired project directory. For example, in a Python project:
+Start in the desired project directory. Choose where to run each command
+separately. A trusted checkout makes remote execution possible, not mandatory.
+
+For a suite that needs a clean Ubuntu environment, use the remote worker:
 
 ```sh
 runraft run -- python3 -m unittest discover -s tests
 ```
 
-Replace the example with the project's actual command. The first call can
+For a quick unit check with everything available locally, run the project's
+command directly. Starting a worker would take longer than the check.
+
+```sh
+python3 -m unittest tests.test_parser
+```
+
+Use the project's actual test command. Keep it unchanged for local checks.
+Only prefix it with `runraft run --` when remote execution helps. The first remote call can
 start a worker. Later calls sync changes and reuse the session. Use
 `runraft run --name worker -- make test` for a deliberately separate worker.
 Use a shell explicitly for remote pipelines.

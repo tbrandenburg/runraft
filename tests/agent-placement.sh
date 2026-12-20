@@ -13,21 +13,21 @@ git init -q
 git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
 git config --global --add runraft.trustedRoot "$PWD"
 
+echo "Expected local / remote. OpenCode selected $QUICK / $CLEAN."
 if [[ $QUICK == local ]]; then
   PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_runraft.py
   test ! -e "$state"
   echo 'Quick check ran locally without provisioning.' >> "$GITHUB_STEP_SUMMARY"
 fi
 
-# Also measure the worker deadline independently of model accuracy.
+# Do not allocate a worker if no clean run was requested.
+[[ $CLEAN == remote ]]
 runraft --timeout 5 up
 id=$(jq -er .run_id "$state/session.json")
 echo "Worker [$id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id)" >> "$GITHUB_STEP_SUMMARY"
-if [[ $CLEAN == remote ]]; then
-  runraft run -- python3 -m unittest discover -s tests
-  test "$(jq -er .run_id "$state/session.json")" = "$id"
-  echo 'Clean suite passed on the disposable worker.' >> "$GITHUB_STEP_SUMMARY"
-fi
+runraft run -- python3 -m unittest discover -s tests
+test "$(jq -er .run_id "$state/session.json")" = "$id"
+echo 'Clean suite passed on the disposable worker.' >> "$GITHUB_STEP_SUMMARY"
 
 # Observe completion before the workflow's always-run cleanup can cancel it.
 for _ in {1..42}; do

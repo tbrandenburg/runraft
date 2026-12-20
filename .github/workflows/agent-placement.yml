@@ -28,14 +28,8 @@ jobs:
           curl -fsSL --retry 2 https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64-baseline.tar.gz -o opencode.tar.gz
           echo 'fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9  opencode.tar.gz' | sha256sum -c
           tar xzf opencode.tar.gz opencode
-          curl -fsSL --retry 2 https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b9000 -o release.json
-          jq -r '.tag_name, .assets[].name' release.json
-          asset=$(jq -ce '.assets[] | select(.name | endswith("-bin-ubuntu-x64.tar.gz"))' release.json)
-          digest=$(jq -er '.digest | sub("^sha256:";"")' <<<"$asset")
-          [[ $digest =~ ^[a-f0-9]{64}$ ]]
-          echo "llama.cpp checksum $digest"
-          curl -fsSL --retry 2 "$(jq -r .browser_download_url <<<"$asset")" -o llama.tar.gz
-          echo "$digest  llama.tar.gz" | sha256sum -c
+          curl -fsSL --retry 2 https://github.com/ggml-org/llama.cpp/releases/download/b9000/llama-b9000-bin-ubuntu-x64.tar.gz -o llama.tar.gz
+          echo '4cd8ffbb0425c49c50b56ff6b3d0a9add9ad1ae469611b9edd038e20d6cdab36  llama.tar.gz' | sha256sum -c
           mkdir llama
           tar xzf llama.tar.gz --strip-components=1 -C llama
           curl -fsSL --retry 2 --max-time 300 https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf -o model.gguf
@@ -49,7 +43,7 @@ jobs:
           ./llama/llama-server -m model.gguf --host 127.0.0.1 --port 8080 -c 8192 -np 1 --alias qwen --jinja >server.log 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
-          curl -fsS --retry 20 --retry-delay 2 --retry-connrefused http://127.0.0.1:8080/health || { tail server.log; exit 1; }
+          curl -fsS -o /dev/null --retry 20 --retry-delay 2 --retry-connrefused http://127.0.0.1:8080/health || { tail server.log; exit 1; }
           python3 "$GITHUB_WORKSPACE/tests/agent-choice.py"
 
   verify:
