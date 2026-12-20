@@ -48,6 +48,29 @@ Changes to the remote workflow or bootstrap trigger a short SSH smoke test.
 Unit tests also run separately. Test changes on your own fork, and open a
 pull request with the relevant test evidence.
 
+## Agent placement and worker expiry
+
+Run **Agent placement and worker expiry** manually from a trusted branch.
+It uses GitHub Actions minutes, downloads a roughly 2.5 GB model and can
+start one five-minute RunRaft worker. It needs no model API key.
+
+Two fresh OpenCode sessions receive the output of `runraft skill` and
+the project test invocation. One task is a quick local check. The other
+requires a disposable Ubuntu environment. OpenCode proposes commands with
+tools disabled, using Qwen3 4B Instruct on the controller CPU. The model
+receives no workflow token. Only recognized placement labels cross into
+the job with dispatch permission. It runs fixed commands on public test
+fixtures and never evaluates generated shell text.
+
+The summary records both choices. A local quick check and a remote clean
+suite are required to pass. The worker must complete successfully on its
+first attempt after at least 300 seconds, before fallback cleanup. A wrong
+choice fails the experiment without blocking normal PR tests.
+
+This measures command selection given the skill. Sessions may disagree
+across runs. It does not measure unaided skill discovery or demonstrate
+that a particular task is faster remotely.
+
 ## Endurance
 
 The [endurance workflow](../.github/workflows/endurance.yml) runs a 15-minute
