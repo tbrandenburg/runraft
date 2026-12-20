@@ -10,6 +10,9 @@ import (
 )
 
 func launch(binary string, args []string) error {
+	if len(args) > 0 && args[0] == "skill" {
+		return skill(args[1:])
+	}
 	path, err := filepath.EvalSymlinks(binary)
 	if err != nil {
 		return err
@@ -30,6 +33,7 @@ func launch(binary string, args []string) error {
 		return run(python, controller, append(args[:2:2], args[3:]...))
 	}
 	if len(args) == 1 && args[0] == "--help" {
+		fmt.Println(skillUsage)
 		fmt.Println("runraft run [--name NAME] -- COMMAND [ARG...] (sync a trusted project and run remotely)")
 	}
 

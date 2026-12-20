@@ -40,7 +40,7 @@ jobs:
           go vet ./...
           go build -o "$RUNNER_TEMP/runraft" .
           go test -race ./...
-      - name: Test installation and command forwarding
+      - name: Test CLI and global skill installation
         id: install
         run: bash tests/install.sh
       - name: Run with synthetic dispatch and local SSH
@@ -65,6 +65,10 @@ jobs:
           | Go formatting, vet, build and race tests | Clean | ${{ steps.go.outcome }} |
           | Synthetic run | Cold start, reuse, exact argv, 42 then 0, no retry, lock, interrupt, expiry | ${{ steps.remote.outcome }} |
           | Temporary home, repeated install/removal, conflicts, external directory | Files preserved, exact argv and streams, exit 42 | ${{ steps.install.outcome }} |
+          | Codex skill | Install, preserve edits, remove | ${{ steps.install.outputs.codex || 'unverified' }} |
+          | Claude Code skill | Install, preserve edits, remove | ${{ steps.install.outputs.claude || 'unverified' }} |
+          | OpenCode skill | Install, preserve edits, remove | ${{ steps.install.outputs.opencode || 'unverified' }} |
+          | Embedded example on fake worker | Exact arguments, exit 0 | ${{ steps.remote.outputs.example || 'unverified' }} |
 
           Workspace sync via real rsync with local SSH substitute
           EOF

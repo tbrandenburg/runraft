@@ -113,3 +113,23 @@ FAKE_STATUS=timed_out "$cli" run -- true
 "$cli" run --name other -- true
 [[ $(cat "$WORKER/dispatch") == $'runraft\nrunraft\nother' ]]
 echo "PASS: cold start, reuse, exact argv, exit 42, uncertain state, failed sync, serialization, interruption, expiration and named worker"
+
+# Exercise the exact documented command from a nested directory through PATH.
+mkdir -p "$HOME/.local/bin" tests
+ln -s "$cli" "$HOME/.local/bin/runraft"
+export PATH="$HOME/.local/bin:$PATH"
+runraft skill install
+grep -Fxq 'runraft run -- python3 -m unittest discover -s tests' "$HOME/.agents/skills/runraft/SKILL.md"
+cat > tests/test_skill.py <<'PY'
+import sys
+import unittest
+
+class Example(unittest.TestCase):
+    def test_command(self):
+        self.assertEqual(sys.argv[1:], ["discover", "-s", "tests"])
+        print("skill-example-ok")
+PY
+runraft run -- python3 -m unittest discover -s tests > "$tmp/example"
+[[ $(cat "$tmp/example") == skill-example-ok ]]
+echo "PASS: embedded example on synthetic worker, exact arguments and exit 0"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo 'example=passed (exit 0)' >> "$GITHUB_OUTPUT"; fi
