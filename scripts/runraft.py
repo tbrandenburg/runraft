@@ -364,6 +364,27 @@ def up(minutes):
     wait_ready(session)
 
 
+def ensure(minutes):
+    """Reuse a healthy worker. Only retire a confirmed, finished session."""
+    if STATE.exists():
+        session = read_session()
+        if session["repo"].lower() != repo_name().lower():
+            raise RuntimeError("Existing session belongs to a different repository.")
+        if find_run(session):
+            info = view(session)
+            if info["attempt"] != 1:
+                raise RuntimeError("Replayed target workflow; check the session manually.")
+            if info["status"] == "completed":
+                if info["conclusion"] not in ("success", "timed_out"):
+                    raise RuntimeError("Session did not expire normally. Check status and run down.")
+                down()
+            elif (STATE / "ready").is_file() and probe_ssh():
+                print("Reusing ready worker.")
+                return
+    # up reconnects to unresolved state without repeating the dispatch.
+    up(minutes)
+
+
 def status():
     if not STATE.exists():
         print("Stopped — run task up to start a session.")
@@ -437,7 +458,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--instance", help=argparse.SUPPRESS)
-    parser.add_argument("command", choices=["up", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
+    parser.add_argument("command", choices=["up", "ensure", "status", "down", "ssh", "exec", "inventory", "install-iroh"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     ns = parser.parse_args()
     if ns.instance is not None:
@@ -452,6 +473,8 @@ def main():
         audit_state()
     if ns.command == "up":
         up(int(ns.args[0]) if ns.args else 60)
+    elif ns.command == "ensure":
+        ensure(int(ns.args[0]))
     elif ns.command == "install-iroh":
         if len(ns.args) != 1:
             raise RuntimeError("install-iroh requires a destination path.")

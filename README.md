@@ -88,21 +88,32 @@ Use `runraft --help` for the controller options.
 Commands use this checkout's GitHub origin and sessions from any directory.
 `exec` runs remotely without uploading files from the current directory.
 
-### Workspace sync prerequisites
+### Run from a trusted checkout
 
-The Go workspace package prepares one-way uploads for the upcoming
-`runraft run` command. Existing commands do not upload files.
+`runraft run` starts or reuses a runner, syncs the local project one way
+and executes the command in the matching subdirectory. Only `run` syncs files.
 Use rsync 3.2.3+ on both ends. The checkout and controller must have
 matching GitHub origins and the ready worker must belong to that repository.
 Non-Git folders and unrelated repositories are ineligible.
 
 After reviewing the checkout and its untracked files, authorize its exact
-root from inside that project. To revoke access use the second command.
+root from inside that project. Then run a command from any subdirectory.
 
 ```sh
 git config --global --add runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft run -- pytest -q
+runraft run --name worker -- sh -c 'make build && make test'
+
+# Revoke trust when finished
 git config --global --fixed-value --unset-all runraft.trustedRoot "$(git rev-parse --show-toplevel)"
 ```
+
+Progress goes to stderr. Remote output and exit status pass through.
+Runs sharing a worker and workspace queue locally. Edit files locally and
+rerun to sync changes. A normally finished or timed-out session can be
+replaced automatically. An ambiguous failure stops the command without
+retrying user work. Interrupting SSH leaves the worker available and does
+not guarantee the remote process stopped. Use `runraft down` when done.
 
 Trust is path-based. Revoke it before replacing a checkout. Sync sends
 regular tracked files with local edits and untracked files permitted by
