@@ -52,6 +52,14 @@ tasks:
     cmds:
       - python3 scripts/instances.py --name "$RUNRAFT_NAME" --all "$RUNRAFT_ALL" down
 
+  install:
+    cmds:
+      - bash scripts/install.sh install
+
+  uninstall:
+    cmds:
+      - bash scripts/install.sh uninstall
+
   # Maintainer tasks (not listed in the everyday interface).
   release:
     env:

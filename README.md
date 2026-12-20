@@ -61,6 +61,33 @@ task down
 
 The default session is 60 minutes. For a new session with a longer lifetime, use `task up TIMEOUT=360`. GitHub's six-hour job limit includes setup; six hours of uninterrupted SSH are not guaranteed.
 
+## Optional global CLI
+
+From the checkout, with Go 1.25+ installed, run:
+
+```sh
+task install
+export PATH="$HOME/.local/bin:$PATH"  # also add to your shell profile
+cd /tmp
+runraft status
+runraft up
+runraft exec -- uname -a
+runraft down
+```
+
+The installer links `~/.local/bin/runraft` to a binary in this checkout.
+Keep the checkout in place and rerun `task install` after updating it.
+Use `task uninstall` from the same checkout to remove the CLI. This
+leaves session state alone. Stop active runners separately.
+
+The CLI passes arguments to the existing Python controller. All quick-start
+prerequisites still apply. Put options before the command, for example
+`runraft --name web up`, `runraft --name web ssh`,
+`runraft inventory` or `runraft --name web down`.
+Use `runraft --help` for the controller options.
+Commands use this checkout's GitHub origin and sessions from any directory.
+`exec` runs remotely without uploading files from the current directory.
+
 ## Commands
 
 | Command | What it does |
