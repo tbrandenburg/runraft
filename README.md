@@ -88,6 +88,32 @@ Use `runraft --help` for the controller options.
 Commands use this checkout's GitHub origin and sessions from any directory.
 `exec` runs remotely without uploading files from the current directory.
 
+### Workspace sync prerequisites
+
+The Go workspace package prepares one-way uploads for the upcoming
+`runraft run` command. Existing commands do not upload files.
+Use rsync 3.2.3+ on both ends. The checkout and controller must have
+matching GitHub origins and the ready worker must belong to that repository.
+Non-Git folders and unrelated repositories are ineligible.
+
+After reviewing the checkout and its untracked files, authorize its exact
+root from inside that project. To revoke access use the second command.
+
+```sh
+git config --global --add runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+git config --global --fixed-value --unset-all runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+```
+
+Trust is path-based. Revoke it before replacing a checkout. Sync sends
+regular tracked files with local edits and untracked files permitted by
+Git's standard ignores. A root `.runraftignore` uses Git exclude patterns
+and also applies to tracked files. Symlinks, Git and controller state,
+.env files and common key names are skipped. Filename filters cannot
+detect every secret. Explicitly exclude sensitive paths before trusting.
+Deletions apply to previously synced files. Worker-created caches remain.
+Excluding a previously uploaded file does not erase the old copy. Tear
+down the worker if sensitive content was sent.
+
 ## Commands
 
 | Command | What it does |
