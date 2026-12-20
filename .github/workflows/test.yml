@@ -9,10 +9,47 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s tests -v
-      - run: bash -n scripts/runner.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install Task
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/go-task/task/v3/cmd/task@v3.44.1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Python, shell and Task CLI regressions
+        id: existing
+        run: task test
+      - name: Check formatting, vet, build and race tests
+        id: go
+        run: |
+          files=$(gofmt -l .)
+          if [[ -n "$files" ]]; then echo "$files"; exit 1; fi
+          go vet ./...
+          go build -o "$RUNNER_TEMP/runraft" .
+          go test -race ./...
+      - name: Test installation and command forwarding
+        id: install
+        run: bash tests/install.sh
+      - name: Report CLI checks
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### RunRaft CLI on Ubuntu 24.04
+          Head $HEAD_SHA · tested $GITHUB_SHA
+
+          | Scenario | Expected | Result |
+          | --- | --- | --- |
+          | Existing Python and shell suite | All pass | ${{ steps.existing.outcome }} |
+          | Go formatting, vet, build and race tests | Clean | ${{ steps.go.outcome }} |
+          | Temporary home, repeated install/removal, conflicts, external directory | Files preserved, exact argv and streams, exit 42 | ${{ steps.install.outcome }} |
+
+          Uses a fake controller. No remote worker dispatched.
+          EOF
