@@ -64,6 +64,8 @@ jobs:
           | Existing Python and shell suite | All pass | ${{ steps.existing.outcome }} |
           | Go formatting, vet, build and race tests | Clean | ${{ steps.go.outcome }} |
           | Synthetic run | Cold start, reuse, exact argv, 42 then 0, no retry, lock, interrupt, expiry | ${{ steps.remote.outcome }} |
+          | Embedded instructions | Exact output, empty home | ${{ steps.install.outcome }} |
+          | Example on synthetic worker | Exact arguments, exit 0 | ${{ steps.remote.outputs.example || 'unverified' }} |
           | Temporary home, repeated install/removal, conflicts, external directory | Files preserved, exact argv and streams, exit 42 | ${{ steps.install.outcome }} |
 
           Workspace sync via real rsync with local SSH substitute

@@ -11,7 +11,7 @@ repo="$tmp/controller checkout"
 export CALLER="$tmp/other project"
 mkdir -p "$repo/scripts" "$CALLER" "$(dirname "$link")"
 cp main.go run.go go.mod Taskfile.yml "$repo/"
-cp -R internal "$repo/"
+cp -R internal skills "$repo/"
 cp scripts/install.sh "$repo/scripts/"
 cat > "$repo/scripts/instances.py" <<'PY'
 import os
@@ -46,6 +46,16 @@ code=0
 runraft --name web exec -- echo 'a b' '' '*' --flag <<< 'input' >out 2>err || code=$?
 [[ $code == 42 && $(cat out) == input && $(cat err) == diagnostic ]]
 echo 'CLI verified outside checkout: stdin/stdout/stderr, arguments and exit 42'
+# Print the embedded skill without the source, Python or a writable agent setup.
+mv "$repo/skills/runraft/SKILL.md" expected
+mkdir "$tmp/empty-home"
+HOME="$tmp/empty-home" PATH="$tmp/empty-home" "$link" skill > actual
+cmp expected actual
+grep -qx 'name: runraft' actual
+grep -q '^description: .' actual
+if HOME="$tmp/empty-home" runraft skill install > rejected 2>/dev/null; then exit 1; fi
+[[ ! -s rejected && -z $(ls -A "$tmp/empty-home") ]]
+echo 'PASS: embedded skill matches source and leaves home empty'
 cd "$repo"
 task uninstall
 task uninstall

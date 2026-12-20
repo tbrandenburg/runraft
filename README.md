@@ -88,6 +88,17 @@ Use `runraft --help` for the controller options.
 Commands use this checkout's GitHub origin and sessions from any directory.
 `exec` runs remotely without uploading files from the current directory.
 
+### Agent instructions
+
+Ask your agent to run `runraft skill` and follow the printed instructions
+when a remote Linux worker would help. The command writes the embedded
+[SKILL.md](skills/runraft/SKILL.md) to stdout. It leaves agent configuration
+untouched and works offline without Python or a worker.
+
+```sh
+runraft skill
+```
+
 ### Run from a trusted checkout
 
 `runraft run` starts or reuses a runner, syncs the local project one way

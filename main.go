@@ -2,6 +2,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,7 +10,18 @@ import (
 	"syscall"
 )
 
+//go:embed skills/runraft/SKILL.md
+var skillText string
+
 func launch(binary string, args []string) error {
+	if len(args) > 0 && args[0] == "skill" {
+		if len(args) != 1 {
+			return fmt.Errorf("usage: runraft skill")
+		}
+		_, err := fmt.Print(skillText)
+		return err
+	}
+
 	path, err := filepath.EvalSymlinks(binary)
 	if err != nil {
 		return err
@@ -30,6 +42,7 @@ func launch(binary string, args []string) error {
 		return run(python, controller, append(args[:2:2], args[3:]...))
 	}
 	if len(args) == 1 && args[0] == "--help" {
+		fmt.Println("runraft skill (print embedded agent instructions)")
 		fmt.Println("runraft run [--name NAME] -- COMMAND [ARG...] (sync a trusted project and run remotely)")
 	}
 
