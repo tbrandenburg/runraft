@@ -28,8 +28,8 @@ jobs:
           curl -fsSL --retry 2 https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64-baseline.tar.gz -o opencode.tar.gz
           echo 'fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9  opencode.tar.gz' | sha256sum -c
           tar xzf opencode.tar.gz opencode
-          curl -fsSL --retry 2 https://api.github.com/repos/ggml-org/llama.cpp/releases/latest -o release.json
-          jq -r '.tag_name' release.json
+          curl -fsSL --retry 2 https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b9000 -o release.json
+          jq -r '.tag_name, .assets[].name' release.json
           asset=$(jq -ce '.assets[] | select(.name | endswith("-bin-ubuntu-x64.tar.gz"))' release.json)
           digest=$(jq -er '.digest | sub("^sha256:";"")' <<<"$asset")
           [[ $digest =~ ^[a-f0-9]{64}$ ]]
