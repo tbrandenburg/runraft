@@ -1,8 +1,6 @@
 name: Agent placement and worker expiry
 on:
   workflow_dispatch:
-  push:
-    branches: [verify/agent-placement]
 
 permissions:
   contents: read
