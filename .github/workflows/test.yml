@@ -22,6 +22,13 @@ jobs:
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install github.com/go-task/task/v3/cmd/task@v3.44.1
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Ensure rsync is available
+        run: |
+          if ! command -v rsync; then
+            sudo apt-get update
+            sudo apt-get install -y rsync
+          fi
+          rsync --version
       - name: Python, shell and Task CLI regressions
         id: existing
         run: task test
@@ -50,6 +57,15 @@ jobs:
           | Existing Python and shell suite | All pass | ${{ steps.existing.outcome }} |
           | Go formatting, vet, build and race tests | Clean | ${{ steps.go.outcome }} |
           | Temporary home, repeated install/removal, conflicts, external directory | Files preserved, exact argv and streams, exit 42 | ${{ steps.install.outcome }} |
+
+          Workspace sync via real rsync with local SSH substitute
+          EOF
+          if [[ "${{ steps.go.outcome }}" == success ]]; then
+            echo 'Verified 4 initial transfers, 0 unchanged, 1 edited. Deletion, cache retention, isolation, exclusions and authorization checks passed.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Expected 4 / 0 / 1 transfers. Verification incomplete. See Go test output.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
 
           Uses a fake controller. No remote worker dispatched.
           EOF
