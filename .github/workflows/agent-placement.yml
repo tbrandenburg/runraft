@@ -1,0 +1,87 @@
+name: Agent placement and worker expiry
+on:
+  workflow_dispatch:
+  push:
+    branches: [verify/agent-placement]
+
+permissions:
+  contents: read
+
+jobs:
+  choose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      quick: ${{ steps.agent.outputs.quick }}
+      clean: ${{ steps.agent.outputs.clean }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Fetch verified local inference tools
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64-baseline.tar.gz -o opencode.tar.gz
+          echo 'fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9  opencode.tar.gz' | sha256sum -c
+          tar xzf opencode.tar.gz opencode
+          curl -fsSL --retry 2 https://api.github.com/repos/ggml-org/llama.cpp/releases/latest -o release.json
+          jq -r '.tag_name' release.json
+          asset=$(jq -ce '.assets[] | select(.name | endswith("-bin-ubuntu-x64.tar.gz"))' release.json)
+          digest=$(jq -er '.digest | sub("^sha256:";"")' <<<"$asset")
+          [[ $digest =~ ^[a-f0-9]{64}$ ]]
+          echo "llama.cpp checksum $digest"
+          curl -fsSL --retry 2 "$(jq -r .browser_download_url <<<"$asset")" -o llama.tar.gz
+          echo "$digest  llama.tar.gz" | sha256sum -c
+          mkdir llama
+          tar xzf llama.tar.gz --strip-components=1 -C llama
+          curl -fsSL --retry 2 --max-time 300 https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf -o model.gguf
+          echo '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597  model.gguf' | sha256sum -c
+      - name: Ask OpenCode to choose a command in two fresh sessions
+        id: agent
+        run: |
+          go build -o "$RUNNER_TEMP/runraft" .
+          export PATH="$RUNNER_TEMP:$PATH"
+          cd "$RUNNER_TEMP"
+          ./llama/llama-server -m model.gguf --host 127.0.0.1 --port 8080 -c 8192 -np 1 --alias qwen --jinja >server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl -fsS --retry 20 --retry-delay 2 --retry-connrefused http://127.0.0.1:8080/health || { tail server.log; exit 1; }
+          python3 "$GITHUB_WORKSPACE/tests/agent-choice.py"
+
+  verify:
+    needs: choose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify the selected commands and wait for natural expiry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUICK: ${{ needs.choose.outputs.quick }}
+          CLEAN: ${{ needs.choose.outputs.clean }}
+        run: |
+          go build -o "$PWD/.runraft-cli" .
+          ln -s "$PWD/.runraft-cli" "$RUNNER_TEMP/runraft"
+          export PATH="$RUNNER_TEMP:$PATH"
+          bash tests/agent-placement.sh
+      - name: Clean up even on failure
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/instances.py down
+          test ! -e .runraft/instances/runraft
+          echo 'Cleanup confirmed.' >> "$GITHUB_STEP_SUMMARY"
