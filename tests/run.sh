@@ -3,8 +3,11 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+source "$(dirname "$0")/onboarding.sh"
+readme_check README.md
 repo="$tmp/controller"
-export HOME="$tmp/home" WORKER="$tmp/worker" PATH="$tmp:$PATH"
+export HOME="$tmp/home" WORKER="$tmp/worker"
+export PATH="$tmp:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" XDG_CACHE_HOME="$tmp/cache"
 mkdir -p "$repo/scripts" "$WORKER" "$HOME"
 cp "$1" "$repo/runraft"
@@ -179,9 +182,8 @@ echo "PASS: trust/untrust, denied inputs, progress before completion, exact stdo
 # Exercise the exact documented command from a nested directory through PATH.
 mkdir -p "$HOME/.local/bin" tests
 ln -s "$cli" "$HOME/.local/bin/runraft"
-export PATH="$HOME/.local/bin:$PATH"
 runraft skill > "$tmp/instructions"
-grep -Fxq 'runraft run -- python3 -m unittest discover -s tests' "$tmp/instructions"
+grep -Fxq "runraft run -- ${RUN_CMD[*]}" "$tmp/instructions"
 cat > tests/test_skill.py <<'PY'
 import sys
 import unittest
@@ -191,7 +193,11 @@ class Example(unittest.TestCase):
         self.assertEqual(sys.argv[1:], ["discover", "-s", "tests"])
         print("skill-example-ok")
 PY
-runraft run -- python3 -m unittest discover -s tests > "$tmp/example"
-[[ $(cat "$tmp/example") == skill-example-ok ]]
-echo "PASS: embedded example on synthetic worker, exact arguments and exit 0"
+[[ $(cat "$WORKER/dispatch") == $'runraft\nrunraft\nother\nstreamer' ]]
+code=0
+runraft run -- "${RUN_CMD[@]}" > "$tmp/example" 2> "$tmp/example.err" || code=$?
+[[ $code == 0 && $(cat "$tmp/example") == skill-example-ok ]]
+suite_passed "$tmp/example.err"
+[[ $(grep -c '^runraft$' "$WORKER/dispatch") == 2 ]]
+echo "PASS: README command on synthetic worker, pass signal and exit 0"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo 'example=passed (exit 0)' >> "$GITHUB_OUTPUT"; fi

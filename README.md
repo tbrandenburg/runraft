@@ -69,7 +69,7 @@ Success looks like the standard unittest summary from the runner, ending in `OK`
 runraft untrust
 ```
 
-Problems? See [troubleshooting](docs/guide.md#troubleshooting). Until the automated onboarding test lands, this walkthrough is verified manually (the CI link will be added by the pull request).
+Problems? See [troubleshooting](docs/guide.md#troubleshooting). CI checks that these quick-start commands stay in order, runs the test command against a synthetic worker on every pull request, and runs the whole journey against a real worker in the [integration workflow](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml). Interactive login, forking, enabling Actions and your file review stay manual; see [reliability](docs/reliability.md#onboarding-journey).
 
 **5. Hand it to your agent.** Ask your agent to run `runraft skill` and follow the printed instructions when a remote Linux worker would help. The agent must read this output; it is the embedded [SKILL.md](skills/runraft/SKILL.md), written to stdout. It leaves agent configuration untouched and works offline without Python or a worker.
 

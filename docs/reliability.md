@@ -48,6 +48,24 @@ Changes to the remote workflow or bootstrap trigger a short SSH smoke test.
 Unit tests also run separately. Test changes on your own fork, and open a
 pull request with the relevant test evidence.
 
+## Onboarding journey
+
+The README quick start is verified in two separate layers. Markdown is never executed; `tests/onboarding.sh` only checks that the quick-start lines are present in order and match the commands the tests run.
+
+- **Synthetic (every pull request, read-only permissions).** `tests/install.sh` and `tests/run.sh` use a temporary home, isolated Git config, a clean `PATH`, an eligible fixture outside the controller and no pre-seeded trust. They run `runraft trust`, the README test command (checked for `Ran N tests`, `OK` and exit 0) and `runraft untrust`, and confirm that missing or revoked trust causes no dispatch or transfer. No worker is provisioned.
+- **Live (`integration.yml`, `tests/run-live.sh`).** From a disposable fixture with a matching origin, it installs the CLI, trusts the fixture, runs the exact README command cold (nonempty passing suite, exit 0, one dispatch), then edits a test locally, removes a synced file and reruns on the same worker (marker seen, file deleted, `.env` absent, no new dispatch). It keeps the nested-directory, stream and exit 42 checks, then runs `runraft down` and `runraft untrust` and confirms the workflow ended and local state is gone. The always-run cleanup step remains as the fallback.
+
+Not covered by CI: interactive `gh auth login`, forking, enabling Actions on a fork, and the human review of uploaded files before `runraft trust`.
+
+### Measured results
+
+The live job writes a step summary with tested SHA, platform, expected versus actual results, dispatch count, worker reuse, cleanup status and elapsed seconds from a monotonic clock (`/proc/uptime`): first useful result (start of CLI installation through the first passing suite, target under 120 s), cold call (target under 60 s), warm call and teardown (stop request through confirmed removal). Timings are observational and never fail a job; functional regressions do. Skipped or failed steps are reported as such. The summary contains no secrets, environment dumps, private paths or file contents.
+
+Run links (the coordinator fills these in):
+
+- Final pull request run (synthetic): PLACEHOLDER-PR-RUN-LINK
+- Live integration run: PLACEHOLDER-LIVE-RUN-LINK
+
 ## Agent placement and worker expiry
 
 Run **Agent placement and worker expiry** manually from a trusted branch.

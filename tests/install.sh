@@ -5,7 +5,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export GOCACHE="$(go env GOCACHE)"
 export HOME="$tmp/test home"
-export PATH="$HOME/.local/bin:$PATH"
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
+source "$(dirname "$0")/onboarding.sh"
+readme_check README.md
+export PATH="$HOME/.local/bin:$(dirname "$(command -v go)"):$(dirname "$(command -v task)"):/usr/local/bin:/usr/bin:/bin"
 link="$HOME/.local/bin/runraft"
 repo="$tmp/controller checkout"
 export CALLER="$tmp/other project"
@@ -61,6 +64,7 @@ for dir in "$repo" "$CALLER"; do
   git -C "$dir" remote add origin https://github.com/example/demo.git
 done
 mkdir -p "$CALLER/sub dir"
+[[ -z $(git config --global --get-all runraft.trustedRoot) ]]
 (cd "$CALLER/sub dir" && PATH="$tmp/nogo:$(dirname "$(command -v git)")" "$link" trust) > trusted
 grep -qF "$(cd "$CALLER" && pwd -P)" trusted
 [[ $(git config --global --get-all runraft.trustedRoot) == "$(cd "$CALLER" && pwd -P)" ]]
