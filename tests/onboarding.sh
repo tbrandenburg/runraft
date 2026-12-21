@@ -19,11 +19,24 @@ readme_check() {
   done
 }
 
-# Unittest summary on stderr must show a nonempty passing suite.
+# Unittest summary on stderr must show a nonempty passing suite. CR is stripped
+# in case the transport allocated a terminal.
 suite_passed() {
+  local text n
+  text=$(tr -d '\r' < "$1")
+  n=$(sed -n 's/^Ran \([0-9][0-9]*\) tests\? in .*/\1/p' <<< "$text" | head -n1)
+  if [[ -n $n && $n -gt 0 ]] && grep -qx OK <<< "$text"; then return 0; fi
+  echo "Suite did not report a nonempty passing run. Captured stderr:" >&2
+  echo "$text" >&2
+  return 1
+}
+
+expect_one_dispatch() {
   local n
-  n=$(sed -n 's/^Ran \([0-9][0-9]*\) tests\? in .*/\1/p' "$1" | head -n1)
-  [[ -n $n && $n -gt 0 ]] && grep -qx OK "$1"
+  n=$(wc -l < "$DISPATCH_LOG")
+  [[ $n == 1 ]] && return 0
+  echo "Expected exactly 1 dispatch, saw $n" >&2
+  return 1
 }
 
 # Values come from the caller's variables; unset ones read as skipped.

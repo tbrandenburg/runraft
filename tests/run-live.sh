@@ -60,7 +60,7 @@ suite_passed "$tmp/err"
 cold="exit 0, $(grep -m1 '^Ran ' "$tmp/err"), OK"
 t_cold=$(elapsed "$t0" "$t1")
 t_first=$(elapsed "$t_start" "$t1")
-[[ $(wc -l < "$DISPATCH_LOG") == 1 ]]
+expect_one_dispatch
 id=$(jq -er .run_id "$state/session.json")
 
 # Local uncommitted edit with a unique marker, a deletion and an excluded file.
@@ -88,7 +88,8 @@ step=warm
 if [[ $code != 0 ]]; then cat "$tmp/err" >&2; exit 1; fi
 suite_passed "$tmp/err"
 grep -qx "$marker" "$tmp/out"
-[[ $(wc -l < "$DISPATCH_LOG") == 1 && $(jq -er .run_id "$state/session.json") == "$id" ]]
+expect_one_dispatch
+[[ $(jq -er .run_id "$state/session.json") == "$id" ]]
 warm="exit 0, marker, deletion and .env exclusion verified"
 reuse=yes
 
@@ -105,7 +106,7 @@ runraft run -- sh -ec '
 ' </dev/null >"$tmp/out" 2>"$tmp/err" || code=$?
 [[ $code == 42 && $(cat "$tmp/out") == stdout-marker ]]
 grep -qx stderr-marker "$tmp/err"
-[[ $(wc -l < "$DISPATCH_LOG") == 1 ]]
+expect_one_dispatch
 nested=pass
 cd "$fixture"
 
