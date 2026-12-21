@@ -24,8 +24,11 @@ point to your writable GitHub repository. Enable Actions on a fork in the
 GitHub UI if required. There is no separate relay registration, repository
 secret or registered SSH key to configure.
 
-RunRaft dispatches the workflow on the repository's default branch. Commit
-changes to that branch before using them remotely.
+RunRaft dispatches the workflow code on the repository's default branch, so
+changes to the workflow, scripts or controller must be on that branch to take
+effect remotely. Local edits to your project do not need to be pushed:
+`runraft run` syncs the trusted checkout (one way, local to remote) before
+running your command. `task exec` and `runraft exec` do not sync files.
 
 ## Lifecycle
 
