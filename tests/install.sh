@@ -41,7 +41,7 @@ done
 mkdir "$tmp/nogo"
 for tool in dirname readlink mkdir ln rm; do ln -s "$(command -v "$tool")" "$tmp/nogo/$tool"; done
 if PATH="$tmp/nogo" "$(command -v bash)" scripts/install.sh install 2>"$tmp/nogo.err"; then exit 1; fi
-grep -q 'Go 1.25+ is required' "$tmp/nogo.err"
+grep -q "Neither Go nor the GitHub CLI" "$tmp/nogo.err"
 [[ ! -e "$link" && ! -e .runraft-cli ]]
 # Shell tests have no real transport; build the installed binary with the e2e tag.
 export GOFLAGS=-tags=e2e

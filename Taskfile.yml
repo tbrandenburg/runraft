@@ -82,5 +82,6 @@ tasks:
       - bash -n tests/agent-choice.sh
       - bash -n tests/agent-placement.sh
       - bash -n tests/soak.sh
+      - bash -n tests/install-release.sh
       - bash tests/agent-dag.sh
       - bash tests/cli.sh
