@@ -51,8 +51,10 @@ export PATH="$HOME/.local/bin:$PATH"  # also add to your shell profile
 **3. Review, then trust.** Pause here. Review tracked files, untracked files and exclusions (`.runraftignore`): everything not ignored is uploaded to the runner. Then authorize this exact checkout root.
 
 ```sh
-git config --global --add runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft trust
 ```
+
+`runraft trust` records the exact checkout root (run it in any subdirectory) in your user-level Git configuration. It needs a GitHub origin matching the controller, never contacts GitHub, starts no worker and sends no files.
 
 **4. Run the tests remotely, then stop the worker.**
 
@@ -61,10 +63,10 @@ runraft run -- python3 -m unittest discover -s tests
 runraft down
 ```
 
-Success looks like the standard unittest summary from the runner, ending in `OK`, for example `Ran 34 tests in 0.1s` followed by `OK` (the count and time vary). The command exits with the remote status, so a failing test fails the command. Edit a file locally and rerun the same `runraft run` line: changes are synced to the reused runner. Run `runraft down` even when the command failed; it cancels the runner and removes local state. Otherwise the runner ends after the default 60-minute lifetime. Revoke trust when finished or before replacing the checkout:
+Success looks like the standard unittest summary from the runner, ending in `OK`, for example `Ran 34 tests in 0.1s` followed by `OK` (the count and time vary). The command exits with the remote status, so a failing test fails the command. Edit a file locally and rerun the same `runraft run` line: changes are synced to the reused runner. Run `runraft down` even when the command failed; it cancels the runner and removes local state. Otherwise the runner ends after the default 60-minute lifetime. While a worker starts, progress (worker name, new or reused, waiting for SSH, ready, files synced) appears on stderr. Revoke trust when finished or before replacing the checkout. This stops future syncs; it does not erase files already sent to a runner:
 
 ```sh
-git config --global --fixed-value --unset-all runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft untrust
 ```
 
 Problems? See [troubleshooting](docs/guide.md#troubleshooting). Until the automated onboarding test lands, this walkthrough is verified manually (the CI link will be added by the pull request).
@@ -101,12 +103,12 @@ After reviewing the checkout and its untracked files, authorize its exact
 root from inside that project. Then run a command from any subdirectory.
 
 ```sh
-git config --global --add runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft trust
 runraft run -- pytest -q
 runraft run --name worker -- sh -c 'make build && make test'
 
 # Revoke trust when finished
-git config --global --fixed-value --unset-all runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft untrust
 ```
 
 Progress goes to stderr. Remote output and exit status pass through.

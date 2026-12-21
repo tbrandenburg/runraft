@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -101,6 +102,62 @@ class InstanceTests(unittest.TestCase):
     def test_empty_status_does_not_create_state(self):
         self.assertEqual(mgr.main(["status"]), 0)
         self.assertFalse(self.root.exists())
+
+
+DRIVER = """
+import sys
+import instances
+ack = sys.argv[1]
+script = (
+    "import os, sys, time\\n"
+    "print('progress-marker', file=sys.stderr)\\n"
+    "print('stdout-marker')\\n"
+    "deadline = time.monotonic() + 30\\n"
+    "while not os.path.exists(%r) and time.monotonic() < deadline:\\n"
+    "    time.sleep(0.02)\\n"
+    "print('finished', file=sys.stderr)\\n"
+    "sys.exit(0 if os.path.exists(%r) else 3)\\n" % (ack, ack)
+)
+instances.worker_command = lambda name, command, *args: [sys.executable, "-c", script]
+sys.exit(instances.batch(sys.argv[2:], "ensure", "60"))
+"""
+
+
+class StreamingTests(unittest.TestCase):
+    def start(self, ack, *names):
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        return subprocess.Popen([sys.executable, "-c", DRIVER, str(ack), *names], cwd=scripts,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def test_single_worker_progress_is_visible_before_completion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ack = Path(temp) / "ack"
+            proc = self.start(ack, "solo")
+            self.addCleanup(proc.kill)
+            self.assertEqual(proc.stderr.readline(), "progress-marker\n")
+            self.assertIsNone(proc.poll())
+            self.assertFalse(ack.exists())
+            ack.touch()
+            out, err = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(err, "finished\n")
+            self.assertEqual(out.splitlines(), ["ensure: solo", "stdout-marker", "[solo] OK"])
+
+    def test_multiple_workers_keep_captured_grouped_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ack = Path(temp) / "ack"
+            ack.touch()
+            proc = self.start(ack, "one", "two")
+            self.addCleanup(proc.kill)
+            out, err = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(err, "")
+            lines = out.splitlines()
+            self.assertEqual(lines[0], "ensure: one, two")
+            self.assertEqual(lines.count("progress-marker"), 2)
+            self.assertEqual(lines.count("finished"), 2)
+            self.assertLess(lines.index("[one] OK"), lines.index("[two] OK"))
+            self.assertEqual(lines[1], "[one] OK")
 
 
 if __name__ == "__main__":

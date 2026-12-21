@@ -14,8 +14,10 @@ credentials on the user's machine. Account for startup time and Actions usage.
 - Use only for authorized work on the software project associated with the
   controller's GitHub Actions repository. Both GitHub origins must match.
 - The user must have trusted this checkout. Never grant trust on their behalf,
-  change origins to pass a check, or send secrets. If trust is missing, explain
-  the requirement and continue locally when practical.
+  change origins to pass a check, or send secrets. If trust is missing, tell
+  the user to review the project (tracked and untracked files, `.runraftignore`)
+  and run `runraft trust` themselves; `runraft untrust` revokes it. Never run
+  either yourself. Continue locally when practical.
 - Sync includes local edits and eligible untracked files. Check exclusions
   including `.runraftignore` before sending sensitive projects. Filename
   filters cannot catch every secret.

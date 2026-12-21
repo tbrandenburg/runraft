@@ -21,12 +21,21 @@ case "$1" in
       echo "Unexpected build destination: $binary" >&2
       exit 1
     fi
+    if ! command -v go >/dev/null; then
+      echo "Go 1.25+ is required to build runraft but 'go' was not found. Install it from https://go.dev/dl/ and retry task install." >&2
+      exit 1
+    fi
     go build -o "$binary" .
     mkdir -p "$(dirname "$link")"
     if [[ ! -L "$link" ]]; then
       ln -s "$binary" "$link"
     fi
-    echo "Installed $link. Keep this checkout and add ~/.local/bin to PATH."
+    echo "Installed $link. Keep this checkout."
+    case ":$PATH:" in
+      *":$(dirname "$link"):"*) ;;
+      *) echo "$(dirname "$link") is not on your PATH. Add it, then restart your shell:" >&2
+         echo "  export PATH=\"$(dirname "$link"):\$PATH\"" >&2 ;;
+    esac
     ;;
   uninstall)
     if [[ -L "$link" ]]; then

@@ -90,6 +90,14 @@ def worker_command(name, command, *args):
             runraft.validate_name(name), command, *args]
 
 
+def stream(name, command, *args):
+    """A single worker writes progress straight to our streams as it happens."""
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    result = subprocess.run(worker_command(name, command, *args),
+                            stdin=subprocess.DEVNULL, env=env)
+    return name, result.returncode, ""
+
+
 def worker(name, command, *args):
     # Every lifecycle worker has independent descriptors and global state.
     result = subprocess.run(worker_command(name, command, *args),
@@ -104,7 +112,8 @@ def batch(names, command, *args):
     print(f"{command}: {', '.join(names)}", flush=True)
     failed = []
     with ThreadPoolExecutor(max_workers=min(MAX_INSTANCES, len(names))) as pool:
-        futures = [pool.submit(worker, name, command, *args) for name in names]
+        run_one = stream if len(names) == 1 else worker
+        futures = [pool.submit(run_one, name, command, *args) for name in names]
         for future in futures:
             name, code, output = future.result()
             print(f"[{name}] {'OK' if code == 0 else 'FAILED'}", flush=True)

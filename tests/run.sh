@@ -35,6 +35,16 @@ def fake_up(minutes):
     real.save_session(dict(id="test", run_id=1, repo=real.repo_name()))
     for name in ("ready", "ssh_config"):
         (real.STATE / name).touch(mode=0o600)
+    if os.getenv("FAKE_ACK"):
+        # Block like a slow cold start until the test has seen the progress marker.
+        print("progress-marker " + real.INSTANCE_NAME, file=sys.stderr, flush=True)
+        ack = Path(os.environ["FAKE_ACK"])
+        for _ in range(1200):
+            if ack.exists():
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("test never acknowledged the progress marker")
     with (worker / "dispatch").open("a") as log:
         print(real.INSTANCE_NAME, file=log)
 
@@ -73,7 +83,43 @@ echo first > input
 cli="$repo/runraft"
 if "$cli" run -- true; then exit 1; fi
 [[ ! -e "$WORKER/dispatch" ]]
-git config --global --add runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+root=$(git rev-parse --show-toplevel)
+trusted() { git config --global --null --get-all runraft.trustedRoot | tr '\0' '\n'; }
+
+# Grant is refused for a changed origin and for non-Git folders, without any dispatch.
+git remote set-url origin https://github.com/example/other.git
+if "$cli" trust 2>"$tmp/denied"; then exit 1; fi
+grep -q 'must match the controller repository' "$tmp/denied"
+[[ -z $(trusted) ]]
+git remote set-url origin https://github.com/example/demo.git
+(cd "$tmp" && if "$cli" trust 2>"$tmp/denied"; then exit 1; fi)
+grep -q 'not an eligible Git checkout' "$tmp/denied"
+# A checkout cannot grant itself trust through repository-local config.
+git config --local --add runraft.trustedRoot "$root"
+if "$cli" run -- true 2>"$tmp/denied"; then exit 1; fi
+grep -q 'runraft trust' "$tmp/denied"
+git config --local --unset-all runraft.trustedRoot
+
+# Trust alone starts no compute; repeating it keeps exactly one entry beside others.
+git config --global --add runraft.trustedRoot "/elsewhere/re.gex[1]"
+git config --global --add runraft.trustedRoot "$root"
+"$cli" trust | tee "$tmp/granted"
+"$cli" trust > /dev/null
+grep -qF "$root" "$tmp/granted"
+[[ $(trusted | grep -cFx "$root") == 1 && $(trusted | grep -cFx "/elsewhere/re.gex[1]") == 1 ]]
+[[ ! -e "$WORKER/dispatch" ]]
+# Untrust removes the root only, allows revoke after an origin change and blocks the next run.
+git remote set-url origin https://github.com/example/other.git
+"$cli" untrust | tee "$tmp/revoked"
+git remote set-url origin https://github.com/example/demo.git
+grep -qF "$root" "$tmp/revoked"
+grep -q 'not erased' "$tmp/revoked"
+[[ $(trusted) == "/elsewhere/re.gex[1]" ]]
+if "$cli" run -- true 2>"$tmp/denied"; then exit 1; fi
+grep -q 'untrusted workspace' "$tmp/denied"
+[[ ! -e "$WORKER/dispatch" && ! -e "$WORKER/events" ]]
+"$cli" untrust | grep -q 'nothing changed'
+"$cli" trust > /dev/null
 code=0
 "$cli" run -- sh -c 'cat input; printf "<%s>" "$@"; echo marker >&2; exit 42' test \
   "it's" 'a b' '' '$(false)' '--flag' >"$tmp/out" 2>"$tmp/err" || code=$?
@@ -113,6 +159,22 @@ FAKE_STATUS=timed_out "$cli" run -- true
 "$cli" run --name other -- true
 [[ $(cat "$WORKER/dispatch") == $'runraft\nrunraft\nother' ]]
 echo "PASS: cold start, reuse, exact argv, exit 42, uncertain state, failed sync, serialization, interruption, expiration and named worker"
+
+# A cold start must show progress on stderr while the worker is still starting.
+ack="$tmp/ack"
+FAKE_ACK="$ack" "$cli" run --name streamer -- sh -c 'echo remote-out; exit 42' >"$tmp/out" 2>"$tmp/err" &
+pid=$!
+for _ in {1..600}; do grep -q '^progress-marker streamer' "$tmp/err" && break; sleep .05; done
+grep -q '^progress-marker streamer' "$tmp/err"
+kill -0 "$pid"
+before=$(grep -cx exec "$WORKER/events")
+grep -q 'Preparing worker streamer' "$tmp/err"
+touch "$ack"
+code=0
+wait "$pid" || code=$?
+[[ $code == 42 && $(cat "$tmp/out") == remote-out && $(grep -cx exec "$WORKER/events") == $((before + 1)) ]]
+grep -q 'Synced .* files to streamer' "$tmp/err"
+echo "PASS: trust/untrust, denied inputs, progress before completion, exact stdout and exit 42"
 
 # Exercise the exact documented command from a nested directory through PATH.
 mkdir -p "$HOME/.local/bin" tests

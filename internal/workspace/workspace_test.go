@@ -61,7 +61,7 @@ exec "$@"
 	session := filepath.Join(instance, "session.json")
 	write(t, session, `{"repo":"example/demo"}`)
 	mustGit(t, root, "config", "--local", "runraft.trustedRoot", root)
-	if _, err := Open(root, controller); err == nil || !strings.Contains(err.Error(), "--global") {
+	if _, err := Open(root, controller); err == nil || !strings.Contains(err.Error(), "runraft trust") {
 		t.Fatalf("expected trust instructions, got %v", err)
 	}
 	if _, err := Open(worker, controller); err == nil {
