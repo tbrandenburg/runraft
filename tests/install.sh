@@ -13,21 +13,18 @@ link="$HOME/.local/bin/runraft"
 repo="$tmp/controller checkout"
 export CALLER="$tmp/other project"
 mkdir -p "$repo/scripts" "$CALLER" "$(dirname "$link")"
-cp main.go run.go go.mod Taskfile.yml "$repo/"
+cp main.go run.go transport.go e2e.go go.mod Taskfile.yml "$repo/"
 cp -R internal skills "$repo/"
 cp scripts/install.sh "$repo/scripts/"
-cat > "$repo/scripts/instances.py" <<'PY'
-import os
-import sys
-assert os.getcwd() == os.environ["CALLER"]
-if sys.argv[1:] == ["status"]:
-    print("ready")
-    sys.exit(0)
-assert sys.argv[1:] == ["--name", "web", "exec", "--", "echo", "a b", "", "*", "--flag"]
-print(input())
-print("diagnostic", file=sys.stderr)
-sys.exit(42)
-PY
+cat > "$tmp/ssh" <<'SH'
+#!/usr/bin/env bash
+[[ $1 == -F && $3 == runraft && $4 == "echo 'a b' '' '*' --flag" && $PWD == "$CALLER" ]] || exit 99
+read -r line
+echo "$line"
+echo diagnostic >&2
+exit 42
+SH
+chmod +x "$tmp/ssh"
 
 cd "$repo"
 for action in install uninstall; do
@@ -46,6 +43,8 @@ for tool in dirname readlink mkdir ln rm; do ln -s "$(command -v "$tool")" "$tmp
 if PATH="$tmp/nogo" "$(command -v bash)" scripts/install.sh install 2>"$tmp/nogo.err"; then exit 1; fi
 grep -q 'Go 1.25+ is required' "$tmp/nogo.err"
 [[ ! -e "$link" && ! -e .runraft-cli ]]
+# Shell tests have no real transport; build the installed binary with the e2e tag.
+export GOFLAGS=-tags=e2e
 task install
 task install
 # A PATH without the install directory gets the fix in the installer output.
@@ -53,12 +52,17 @@ PATH="$tmp/nogo:$(dirname "$(command -v go)"):$(dirname "$(command -v task)")" "
 grep -qF 'export PATH=' "$tmp/path.err"
 cd "$CALLER"
 [[ $(command -v runraft) == "$link" ]]
-[[ $(runraft status) == ready ]]
+[[ $(runraft status) == 'No managed instances.' ]]
+state="$repo/.runraft"
+mkdir -p "$state/instances/web"
+touch "$state/iroh-ssh" "$state/instances/web/ssh_config" "$state/instances/web/ready"
+chmod 700 "$state" "$state/instances" "$state/instances/web"
+chmod 600 "$state/iroh-ssh" "$state/instances/web/ssh_config" "$state/instances/web/ready"
 code=0
-runraft --name web exec -- echo 'a b' '' '*' --flag <<< 'input' >out 2>err || code=$?
+PATH="$tmp:$PATH" runraft --name web exec -- echo 'a b' '' '*' --flag <<< 'input' >out 2>err || code=$?
 [[ $code == 42 && $(cat out) == input && $(cat err) == diagnostic ]]
 echo 'CLI verified outside checkout: stdin/stdout/stderr, arguments and exit 42'
-# Trust commands run from the installed CLI, in a subdirectory, without a worker or Python.
+# Trust commands run from the installed CLI, in a subdirectory, without a worker.
 for dir in "$repo" "$CALLER"; do
   git init -q "$dir"
   git -C "$dir" remote add origin https://github.com/example/demo.git
@@ -74,7 +78,7 @@ grep -q 'not erased' revoked
 # Git missing is reported as such, not as a non-Git folder.
 if PATH="$tmp/nogo" "$link" untrust 2> nogit; then exit 1; fi
 grep -q 'install Git' nogit
-# Print the embedded skill without the source, Python or a writable agent setup.
+# Print the embedded skill without the source or a writable agent setup.
 mv "$repo/skills/runraft/SKILL.md" expected
 mkdir "$tmp/empty-home"
 HOME="$tmp/empty-home" PATH="$tmp/empty-home" "$link" skill > actual

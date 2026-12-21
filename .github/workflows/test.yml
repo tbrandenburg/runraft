@@ -29,7 +29,7 @@ jobs:
             sudo apt-get install -y rsync
           fi
           rsync --version
-      - name: Python, shell and Task CLI regressions
+      - name: Go, shell and Task CLI regressions
         id: existing
         run: task test
       - name: Check formatting, vet, build and race tests
@@ -48,7 +48,7 @@ jobs:
         timeout-minutes: 2
         run: |
           for script in tests/run-live.sh tests/onboarding.sh; do bash -n "$script"; done
-          go build -race -o "$RUNNER_TEMP/runraft-race" .
+          go build -race -tags e2e -o "$RUNNER_TEMP/runraft-race" .
           GORACE=atexit_sleep_ms=0 bash tests/run.sh "$RUNNER_TEMP/runraft-race"
       - name: Report CLI checks
         if: always()
@@ -61,7 +61,7 @@ jobs:
 
           | Scenario | Expected | Result |
           | --- | --- | --- |
-          | Existing Python and shell suite | All pass | ${{ steps.existing.outcome }} |
+          | Go, shell and Task suite | All pass | ${{ steps.existing.outcome }} |
           | Go formatting, vet, build and race tests | Clean | ${{ steps.go.outcome }} |
           | Synthetic run | Cold start, reuse, exact argv, 42 then 0, no retry, lock, interrupt, expiry | ${{ steps.remote.outcome }} |
           | Embedded instructions | Exact output, empty home | ${{ steps.install.outcome }} |

@@ -28,7 +28,7 @@ if [[ "$mode" = live ]]; then
 fi
 unset OPENAI_API_KEY GITHUB_COPILOT_OAUTH_TOKEN
 if [[ "$mode" = synthetic ]]; then
-  token="synthetic-runraft-$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+  token="synthetic-runraft-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d " \n")"
 fi
 case "$token" in *$'\n'*|*$'\r'*) echo "Expected a single-line token" >&2; exit 2 ;; esac
 # Never adopt or cancel someone else's existing named session.
@@ -83,7 +83,7 @@ unset token
 rm -f "$out/base.bundle"
 # The Dagu runtime does not implicitly inherit arbitrary controller variables.
 # Render only nonsecret values, then start Dagu with a minimal environment.
-dag=$(python3 examples/agents/render-dag.py)
+dag=$(bash examples/agents/render-dag.sh)
 dagu_bin=$(command -v dagu)
 env -i HOME="$HOME" PATH="$PATH" DAGU_HOME="$DAGU_HOME" "$dagu_bin" validate "$dag"
 env -i HOME="$HOME" PATH="$PATH" DAGU_HOME="$DAGU_HOME" "$dagu_bin" start "$dag"

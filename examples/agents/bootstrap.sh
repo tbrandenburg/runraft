@@ -26,34 +26,19 @@ python3 "$root/bin/credenvoy.py" install --agents opencode-v2 \
   }
 # Verify the actual V2 credential store through its native export API.
 # Never write or print the exported JSON; capture it privately in memory.
-python3 - "$1" "$credential" <<'PY'
-import json, os, stat, subprocess, sys
-from pathlib import Path
-provider, name = sys.argv[1:]
-expected = os.environ[name]
-env = dict(os.environ)
-env.pop(name, None)
-try:
-    result = subprocess.run(
-        ["opencode", "auth", "export", "--standalone"],
-        env=env, stdin=subprocess.DEVNULL, capture_output=True,
-        text=True, timeout=60, check=True,
-    )
-    entries = json.loads(result.stdout)
-    matches = [a for a in entries if a["integrationID"] == provider and a["active"]]
-    if len(matches) != 1:
-        raise ValueError("Expected one active provider")
-    a = matches[0]["value"]
-    if provider == "openai":
-        if a["type"] != "key" or a["key"] != expected:
-            raise ValueError("API key mismatch")
-    elif a["type"] != "oauth" or a["refresh"] != expected or a["access"] != expected:
-        raise ValueError("OAuth mismatch")
-    p = Path(os.environ["OPENCODE_DB"])
-    if not p.is_file() or stat.S_IMODE(p.stat().st_mode) & 0o077:
-        raise ValueError("Database permissions")
-except Exception:
-    sys.exit("V2 auth verification failed; no credential output published")
-PY
+verify_auth() {
+  local exported
+  exported=$(env -u "$credential" timeout 60 opencode auth export --standalone </dev/null 2>/dev/null) || return 1
+  E="${!credential}" jq -e --arg p "$1" 'env.E as $e
+    | [.[] | select(.integrationID == $p and .active)] as $m
+    | ($m | length) == 1 and ($m[0].value as $a
+      | if $p == "openai" then $a.type == "key" and $a.key == $e
+        else $a.type == "oauth" and $a.refresh == $e and $a.access == $e end)' <<<"$exported" >/dev/null || return 1
+  test -f "$OPENCODE_DB" && (( (8#$(stat -c %a "$OPENCODE_DB") & 8#77) == 0 ))
+}
+verify_auth "$1" 2>/dev/null || {
+  echo "V2 auth verification failed; no credential output published" >&2
+  exit 1
+}
 unset "$credential"
 echo "AUTH_BOOTSTRAP_PASS: $1 exact credential received; native V2 private auth store verified"

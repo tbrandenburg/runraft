@@ -29,7 +29,7 @@ task exec NAME="$name" -- bash -c "$(cat examples/agents/install-worker.sh)" </d
 printf '%s\n' "$token" |
   task exec NAME="$name" -- bash -c "$(cat examples/agents/bootstrap.sh)" sh openai
 unset token
-nonce=$(python3 -c 'import secrets; print("RUNRAFT_" + secrets.token_hex(8))')
+nonce=RUNRAFT_$(head -c 8 /dev/urandom | od -An -tx1 | tr -d " \n")
 # Use an empty disposable workspace, never the source tree. No auto/YOLO flags.
 # Store raw output only in the private remote directory; suppress all error text.
 task exec NAME="$name" -- bash -c "$(cat examples/agents/smoke-request.sh)" sh "$model" "$nonce" </dev/null

@@ -20,18 +20,11 @@ timeout --kill-after=10s 120s opencode run --standalone --format json --model "$
     echo "OpenCode inference failed or timed out; raw output suppressed" >&2
     exit 1
   }
-python3 - "$root/smoke.jsonl" "$2" <<'PY'
-import json, sys
-from pathlib import Path
-try:
-    events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
-    if any(e.get("type") in ("error", "tool", "tool_use") for e in events):
-        raise ValueError("Unexpected event")
-    answer = "".join(e["part"]["text"] for e in events if e.get("type") == "text").strip()
-    if answer != sys.argv[2]:
-        raise ValueError("Unexpected response")
-except Exception:
-    sys.exit("OpenCode response verification failed; raw output suppressed")
-PY
+jq -es --arg answer "$2" '(any(.[]; .type == "error" or .type == "tool" or .type == "tool_use") | not)
+  and ([.[] | select(.type == "text") | .part.text] | join("") | gsub("^\\s+|\\s+$"; "")) == $answer' \
+  "$root/smoke.jsonl" >/dev/null 2>&1 || {
+  echo "OpenCode response verification failed; raw output suppressed" >&2
+  exit 1
+}
 test -z "$(find . -mindepth 1 -print -quit)"
 rm -f "$root/smoke.jsonl" "$root/smoke.stderr"

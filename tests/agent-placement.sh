@@ -4,9 +4,12 @@ set -euo pipefail
 state="$PWD/.runraft/instances/runraft"
 project=$(mktemp -d)
 trap 'rm -rf "$project"' EXIT
-mkdir "$project/scripts" "$project/tests"
-cp scripts/{instances,runraft}.py "$project/scripts/"
-cp tests/{test_instances,test_runraft}.py "$project/tests/"
+mkdir "$project/tests"
+cat > "$project/tests/check.sh" <<'SH'
+test $((1 + 1)) -eq 2
+if [ "${1:-}" != quick ]; then test "$(uname -s)" = Linux; fi
+echo "check passed"
+SH
 export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/fixture.gitconfig"
 cd "$project"
 git init -q
@@ -15,7 +18,7 @@ git config --global --add runraft.trustedRoot "$PWD"
 
 echo "Expected local / remote. OpenCode selected $QUICK / $CLEAN."
 if [[ $QUICK == local ]]; then
-  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_runraft.py
+  sh tests/check.sh quick
   test ! -e "$state"
   echo 'Quick check ran locally without provisioning.' >> "$GITHUB_STEP_SUMMARY"
 fi
@@ -25,7 +28,7 @@ fi
 runraft --timeout 5 up
 id=$(jq -er .run_id "$state/session.json")
 echo "Worker [$id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id)" >> "$GITHUB_STEP_SUMMARY"
-runraft run -- python3 -m unittest discover -s tests
+runraft run -- sh tests/check.sh
 test "$(jq -er .run_id "$state/session.json")" = "$id"
 echo 'Clean suite passed on the disposable worker.' >> "$GITHUB_STEP_SUMMARY"
 

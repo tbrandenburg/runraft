@@ -36,13 +36,11 @@ mkdir -p "$fixture/tests"
 git init -q "$fixture"
 cd "$fixture"
 git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-cat > tests/test_smoke.py <<'PY'
-import unittest
-
-class Smoke(unittest.TestCase):
-    def test_arithmetic(self):
-        self.assertEqual(1 + 1, 2)
-PY
+cat > tests/check.sh <<'SH'
+set -e
+test $((1 + 1)) -eq 2
+printf 'Ran 1 test in 0.0s\nOK\n' >&2
+SH
 echo old > tests/obsolete.txt
 touch .env
 [[ -z $(git config --global --get-all runraft.trustedRoot) ]]
@@ -66,19 +64,14 @@ id=$(jq -er .run_id "$state/session.json")
 
 # Local uncommitted edit with a unique marker, a deletion and an excluded file.
 marker="marker-$$-$RANDOM"
-cat > tests/test_smoke.py <<PY
-import os
-import unittest
-
-class Smoke(unittest.TestCase):
-    def test_arithmetic(self):
-        self.assertEqual(1 + 1, 2)
-
-    def test_synced(self):
-        print("$marker")
-        self.assertFalse(os.path.exists("tests/obsolete.txt"))
-        self.assertFalse(os.path.exists(".env"))
-PY
+cat > tests/check.sh <<SH
+set -e
+test \$((1 + 1)) -eq 2
+echo "$marker"
+test ! -e tests/obsolete.txt
+test ! -e .env
+printf 'Ran 2 tests in 0.0s\nOK\n' >&2
+SH
 rm tests/obsolete.txt
 t0=$(mono)
 code=0

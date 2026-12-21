@@ -2,7 +2,7 @@
 # Shared helpers for the README onboarding journey tests. Source it; run it with
 # "demo" to preview the step summary with sample data. Never executes Markdown.
 
-RUN_CMD=(python3 -m unittest discover -s tests)
+RUN_CMD=(sh tests/check.sh)
 
 # Monotonic seconds since boot; immune to wall clock changes.
 mono() { awk '{print $1}' /proc/uptime; }
@@ -19,7 +19,7 @@ readme_check() {
   done
 }
 
-# Unittest summary on stderr must show a nonempty passing suite. CR is stripped
+# Test summary on stderr must show a nonempty passing suite. CR is stripped
 # in case the transport allocated a terminal.
 suite_passed() {
   local text n

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real Go CLI, Python lifecycle, rsync and shell quoting. No network.
+# Real Go CLI (built with -tags e2e), lifecycle against a fake gh, rsync and shell quoting. No network.
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -9,53 +9,67 @@ repo="$tmp/controller"
 export HOME="$tmp/home" WORKER="$tmp/worker"
 export PATH="$tmp:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" XDG_CACHE_HOME="$tmp/cache"
-mkdir -p "$repo/scripts" "$WORKER" "$HOME"
+mkdir -p "$repo" "$WORKER" "$HOME"
 cp "$1" "$repo/runraft"
-cp scripts/instances.py "$repo/scripts/manager.py"
-cp scripts/runraft.py "$repo/scripts/lifecycle.py"
-cat > "$repo/scripts/instances.py" <<'PY'
-import manager
-manager.verify_transport = lambda install=False: None
-raise SystemExit(manager.main())
-PY
-cat > "$repo/scripts/runraft.py" <<'PY'
-from lifecycle import *
-import lifecycle as real
-
-worker = Path(os.environ["WORKER"])
-
-def fake_view(session):
-    status = os.getenv("FAKE_STATUS", "active")
-    if status == "unknown":
-        raise RuntimeError("uncertain API response")
-    return dict(status="in_progress" if status == "active" else "completed",
-                conclusion=status, attempt=1)
-
-def fake_up(minutes):
-    if real.STATE.exists():
-        raise RuntimeError("unresolved session")
-    real.STATE.mkdir(mode=0o700)
-    real.save_session(dict(id="test", run_id=1, repo=real.repo_name()))
-    for name in ("ready", "ssh_config"):
-        (real.STATE / name).touch(mode=0o600)
-    if os.getenv("FAKE_ACK"):
-        # Block like a slow cold start until the test has seen the progress marker.
-        print("progress-marker " + real.INSTANCE_NAME, file=sys.stderr, flush=True)
-        ack = Path(os.environ["FAKE_ACK"])
-        for _ in range(1200):
-            if ack.exists():
-                break
-            time.sleep(0.05)
-        else:
-            raise RuntimeError("test never acknowledged the progress marker")
-    with (worker / "dispatch").open("a") as log:
-        print(real.INSTANCE_NAME, file=log)
-
-if __name__ == "__main__":
-    real.view = fake_view
-    real.up = fake_up
-    real.main()
-PY
+cat > "$tmp/gh" <<'SH'
+#!/usr/bin/env bash
+# Synthetic GitHub: dispatch, run status (FAKE_STATUS applies to runs from earlier processes) and artifact.
+set -eu
+parent=$PPID
+cd "$WORKER"
+mkdir -p runs
+run_sid() { cut -d' ' -f1 "runs/$1"; }
+case "$1 $2" in
+  "api repos/example/demo") echo '{"full_name":"example/demo","default_branch":"main","permissions":{"push":true}}' ;;
+  "api repos/example/demo/actions/workflows/remote.yml") echo '{"state":"active"}' ;;
+  "workflow run")
+    for arg; do [[ $arg != session=* ]] || sid=${arg#session=}; done
+    name=$(basename "$(dirname "$(grep -l "\"$sid\"" "$CONTROLLER"/.runraft/instances/*/session.json)")")
+    echo "$sid $parent" > "runs/$(( $(ls runs | wc -l) + 1 ))"
+    if [[ -n ${FAKE_ACK:-} ]]; then
+      # Block like a slow cold start until the test has seen the progress marker.
+      echo "progress-marker $name" >&2
+      for _ in {1..1200}; do [[ ! -e $FAKE_ACK ]] || break; sleep .05; done
+      [[ -e $FAKE_ACK ]] || { echo "test never acknowledged the progress marker" >&2; exit 1; }
+    fi
+    echo "$name" >> dispatch
+    ;;
+  "run list")
+    printf '['
+    for f in runs/*; do
+      [[ $f == runs/'*' ]] && break
+      printf '%s{"databaseId":%s,"displayTitle":"RunRaft %s"}' "${sep:-}" "${f#runs/}" "$(run_sid "${f#runs/}")"
+      sep=,
+    done
+    echo ']'
+    ;;
+  "run download")
+    n=$3
+    while [[ $1 != -D ]]; do shift; done
+    host=$(printf 'b%.0s' {1..64})
+    echo '{"session":"'"$(run_sid "$n")"'","run_id":"'"$n"'","host":"'"$host"'","transport":"iroh","user":"runner","port":22,"host_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"}' > "$2/endpoint.json"
+    ;;
+  api*)
+    n=${2##*/}
+    if [[ $2 == */artifacts ]]; then
+      n=$(basename "$(dirname "$2")")
+      echo '{"artifacts":[{"name":"runraft-'"$(run_sid "$n")"'","expired":false}]}'
+      exit 0
+    fi
+    status=active
+    [[ $(cut -d' ' -f2 "runs/$n") == "$parent" ]] || status=${FAKE_STATUS:-active}
+    [[ $status != unknown ]] || { echo "uncertain API response" >&2; exit 1; }
+    if [[ $status == active ]]; then
+      echo '{"status":"in_progress","conclusion":null,"html_url":"https://example.test/run","run_attempt":1}'
+    else
+      echo '{"status":"completed","conclusion":"'"$status"'","html_url":"https://example.test/run","run_attempt":1}'
+    fi
+    ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$tmp/gh"
+export GH_TOKEN=synthetic CONTROLLER="$repo"
 cat > "$tmp/ssh" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -184,15 +198,11 @@ mkdir -p "$HOME/.local/bin" tests
 ln -s "$cli" "$HOME/.local/bin/runraft"
 runraft skill > "$tmp/instructions"
 grep -Fxq "runraft run -- ${RUN_CMD[*]}" "$tmp/instructions"
-cat > tests/test_skill.py <<'PY'
-import sys
-import unittest
-
-class Example(unittest.TestCase):
-    def test_command(self):
-        self.assertEqual(sys.argv[1:], ["discover", "-s", "tests"])
-        print("skill-example-ok")
-PY
+cat > tests/check.sh <<'SH'
+test $# -eq 0
+echo skill-example-ok
+printf 'Ran 1 test in 0.0s\nOK\n' >&2
+SH
 [[ $(cat "$WORKER/dispatch") == $'runraft\nrunraft\nother\nstreamer' ]]
 code=0
 runraft run -- "${RUN_CMD[@]}" > "$tmp/example" 2> "$tmp/example.err" || code=$?

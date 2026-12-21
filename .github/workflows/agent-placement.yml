@@ -42,7 +42,7 @@ jobs:
           server=$!
           trap 'kill "$server" || true' EXIT
           curl -fsS -o /dev/null --retry 20 --retry-delay 2 --retry-connrefused http://127.0.0.1:8080/health || { tail server.log; exit 1; }
-          python3 "$GITHUB_WORKSPACE/tests/agent-choice.py"
+          bash "$GITHUB_WORKSPACE/tests/agent-choice.sh"
 
   verify:
     needs: choose
@@ -74,6 +74,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/instances.py down
+          ./.runraft-cli down
           test ! -e .runraft/instances/runraft
           echo 'Cleanup confirmed.' >> "$GITHUB_STEP_SUMMARY"

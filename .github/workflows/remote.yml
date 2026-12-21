@@ -47,12 +47,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Generate short smoke-test identity
         if: github.event_name == 'push'
         run: |
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/smoke_key"
-          echo "SESSION_ID=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')" >> "$GITHUB_ENV"
+          echo "SESSION_ID=$(uuidgen | tr -d -)" >> "$GITHUB_ENV"
           echo "PUBLIC_KEY=$(cat "$RUNNER_TEMP/smoke_key.pub")" >> "$GITHUB_ENV"
 
       - name: Set session parameters
@@ -85,15 +89,23 @@ jobs:
           mkdir -m 700 .runraft
           cp "$RUNNER_TEMP/smoke_key" .runraft/id_ed25519
           cp "$RUNNER_TEMP/runraft/iroh-ssh" .runraft/iroh-ssh
-          python3 - <<'PY'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, "scripts")
-          import runraft
-          os.umask(0o077)
-          data = json.loads((Path(os.environ["RUNNER_TEMP"]) / "runraft" / "endpoint.json").read_text())
-          runraft.configure(data, {"id": os.environ["SESSION_ID"], "run_id": os.environ["GITHUB_RUN_ID"]})
-          PY
+          jq -r '"runraft-" + .session + " " + .host_key' "$RUNNER_TEMP/runraft/endpoint.json" > .runraft/known_hosts
+          cat > .runraft/ssh_config <<EOF
+          Host runraft
+            ProxyCommand $PWD/.runraft/iroh-ssh proxy %h
+            HostName $(jq -r .host "$RUNNER_TEMP/runraft/endpoint.json")
+            Port 22
+            User runner
+            HostKeyAlias runraft-$SESSION_ID
+            IdentityFile $PWD/.runraft/id_ed25519
+            UserKnownHostsFile $PWD/.runraft/known_hosts
+            GlobalKnownHostsFile /dev/null
+            StrictHostKeyChecking yes
+            IdentitiesOnly yes
+            IdentityAgent none
+            BatchMode yes
+            ConnectTimeout 25
+          EOF
           ssh -F .runraft/ssh_config runraft 'test "$(id -un)" = runner && test "$(sudo -n id -u)" = 0 && python3 --version'
 
       - name: Keep remote available until cancelled or timed out
