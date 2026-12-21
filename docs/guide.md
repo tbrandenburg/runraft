@@ -4,7 +4,7 @@
 
 ## Requirements and setup
 
-The controller needs Go Task 3.44+, GitHub CLI, Git 2.37+, Python 3.9+, and OpenSSH
+The controller needs Go Task 3.44+, GitHub CLI, Git 2.37+, and OpenSSH
 (`ssh`, `ssh-keygen`). Ansible is optional. Iroh is downloaded automatically
 and verified against a pinned release digest. Linux x86-64 is live-tested;
 Linux ARM64 and Apple Silicon macOS have pinned assets but are not yet
@@ -29,7 +29,7 @@ changes to the workflow, scripts or controller must be on that branch to take
 effect remotely. Local edits to your project do not need to be pushed:
 `runraft trust` and `runraft untrust` manage the user-level
 `runraft.trustedRoot` Git setting for the current checkout. They need no
-worker, GitHub access or Python. `runraft run` never grants trust itself. It
+worker or GitHub access. `runraft run` never grants trust itself. It
 syncs the trusted checkout (one way, local to remote) before
 running your command. `task exec` and `runraft exec` do not sync files.
 

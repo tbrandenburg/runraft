@@ -4,15 +4,14 @@ cd "$(dirname "$0")/../.."
 out="$RUNRAFT_AGENT_OUTPUT"
 test -f "$out/agent-1.patch"
 test -f "$out/agent-2.patch"
-python3 - "$out" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-start = [float((p / f"agent-{i}.start").read_text()) for i in (1, 2)]
-end = [float((p / f"agent-{i}.end").read_text()) for i in (1, 2)]
-assert max(start) < min(end), "Dagu steps did not overlap"
-print(f"DAGU_PARALLEL_PASS: overlapping execution for {min(end)-max(start):.2f}s")
-PY
+awk -v dir="$out" 'function first(f,  v) { getline v < f; return v + 0 }
+  BEGIN {
+    s1 = first(dir "/agent-1.start"); s2 = first(dir "/agent-2.start")
+    e1 = first(dir "/agent-1.end"); e2 = first(dir "/agent-2.end")
+    ms = s1 > s2 ? s1 : s2; me = e1 < e2 ? e1 : e2
+    if (!(ms < me)) { print "Dagu steps did not overlap" > "/dev/stderr"; exit 1 }
+    printf "DAGU_PARALLEL_PASS: overlapping execution for %.2fs\n", me - ms
+  }'
 if [[ "$RUNRAFT_AGENT_MODE" = synthetic ]]; then
   # Only synthetic changes may be automatically applied to a throwaway clone.
   git clone --quiet --no-hardlinks . "$out/review"
