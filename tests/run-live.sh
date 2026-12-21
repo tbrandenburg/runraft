@@ -8,6 +8,7 @@ tmp=$(mktemp -d)
 PLATFORM="$(uname -sm) ${ImageOS:-}"
 RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}"
 report() {
+  rc=$?
   dispatches=${dispatches:-0}
   [[ -z ${DISPATCH_LOG:-} || ! -f ${DISPATCH_LOG:-} ]] || dispatches=$(wc -l < "$DISPATCH_LOG")
   write_summary || true
@@ -15,6 +16,7 @@ report() {
 }
 trap report EXIT
 [[ ! -e "$state" ]]
+step=install
 t_start=$(mono)
 task install
 export REAL_GH="$(command -v gh)" DISPATCH_LOG="$tmp/dispatch"
@@ -51,7 +53,8 @@ t0=$(mono)
 code=0
 runraft run -- "${RUN_CMD[@]}" </dev/null >"$tmp/out" 2>"$tmp/err" || code=$?
 t1=$(mono)
-cold="exit $code"
+cold="exit $code, suite checks incomplete"
+step=cold
 if [[ $code != 0 ]]; then cat "$tmp/err" >&2; exit 1; fi
 suite_passed "$tmp/err"
 cold="exit 0, $(grep -m1 '^Ran ' "$tmp/err"), OK"
@@ -80,7 +83,8 @@ t0=$(mono)
 code=0
 runraft run -- "${RUN_CMD[@]}" </dev/null >"$tmp/out" 2>"$tmp/err" || code=$?
 t_warm=$(elapsed "$t0" "$(mono)")
-warm="exit $code"
+warm="exit $code, edit checks incomplete"
+step=warm
 if [[ $code != 0 ]]; then cat "$tmp/err" >&2; exit 1; fi
 suite_passed "$tmp/err"
 grep -qx "$marker" "$tmp/out"
@@ -88,6 +92,7 @@ grep -qx "$marker" "$tmp/out"
 warm="exit 0, marker, deletion and .env exclusion verified"
 reuse=yes
 
+step=nested
 # Nested directory, streams and intentional failure.
 mkdir "nested dir"
 cd "nested dir"
@@ -106,13 +111,14 @@ cd "$fixture"
 
 # Teardown: stop request through confirmed removal.
 cleanup=failed
+step=teardown
 t0=$(mono)
 runraft down
 runraft untrust
 [[ ! -e "$state" && -z $(git config --global --get-all runraft.trustedRoot) ]]
 status=unknown
 for _ in {1..30}; do
-  status=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json status -q .status)
+  status=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json status -q .status) || status=error
   [[ $status != completed ]] || break
   sleep 3
 done

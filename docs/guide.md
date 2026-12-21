@@ -4,7 +4,7 @@
 
 ## Requirements and setup
 
-The controller needs Go Task 3.44+, GitHub CLI, Git, Python 3.9+, and OpenSSH
+The controller needs Go Task 3.44+, GitHub CLI, Git 2.37+, Python 3.9+, and OpenSSH
 (`ssh`, `ssh-keygen`). Ansible is optional. Iroh is downloaded automatically
 and verified against a pinned release digest. Linux x86-64 is live-tested;
 Linux ARM64 and Apple Silicon macOS have pinned assets but are not yet

@@ -47,7 +47,7 @@ jobs:
         id: remote
         timeout-minutes: 2
         run: |
-          bash -n tests/run-live.sh tests/onboarding.sh
+          for script in tests/run-live.sh tests/onboarding.sh; do bash -n "$script"; done
           go build -race -o "$RUNNER_TEMP/runraft-race" .
           GORACE=atexit_sleep_ms=0 bash tests/run.sh "$RUNNER_TEMP/runraft-race"
       - name: Report CLI checks

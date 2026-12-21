@@ -31,6 +31,7 @@ write_summary() {
   local out=${GITHUB_STEP_SUMMARY:-/dev/stdout}
   {
     echo "### Live onboarding journey (trusted checkout, real worker)"
+    if [[ ${rc:-0} == 0 ]]; then echo "**Result: PASSED**"; else echo "**Result: FAILED** (exit ${rc}, last step: ${step:-unknown})"; fi
     echo "Tested SHA: ${GITHUB_SHA:-unknown} · Platform: ${PLATFORM:-unknown}"
     echo "Live run: ${RUN_URL:-unavailable}"
     echo
