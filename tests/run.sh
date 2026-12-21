@@ -178,76 +178,7 @@ exec 9<&-
 if wait "$queued"; then exit 1; fi
 grep -q 'untrusted workspace' "$tmp/queued"
 if grep -q 'Preparing worker' "$tmp/queued"; then exit 1; fi
-[[ $(cat "$WORKER/events") == 
-  if FAKE_STATUS="$mode" "$cli" run -- true; then exit 1; fi
-done
-if FAIL_SYNC=1 "$cli" run -- true; then exit 1; fi
-[[ $(grep -cx exec "$WORKER/events") == 1 && $(cat "$WORKER/dispatch") == runraft ]]
-
-# A concurrent sync must not change the first command's view of its input.
-"$cli" run -- sh -c 'touch "$HOME/started"; while ! test -f "$HOME/release"; do sleep .05; done; grep -qx first input' &
-first=$!
-wait_for() {
-  for _ in {1..200}; do [[ ! -e "$1" ]] || return 0; sleep .05; done
-  return 1
-}
-wait_for "$HOME/started"
-echo second > input
-"$cli" run -- grep -qx second input &
-second=$!
-sleep 1
-touch "$HOME/release"
-wait "$first"
-wait "$second"
-[[ $(cat "$WORKER/dispatch") == runraft ]]
-
-"$cli" run -- sh -c 'touch "$HOME/running"; exec sleep 30' &
-pid=$!
-wait_for "$HOME/running"
-kill -TERM "$pid"
-code=0
-wait "$pid" || code=$?
-[[ $code == 143 && $(grep -cx exec "$WORKER/events") == 4 ]]
-FAKE_STATUS=timed_out "$cli" run -- true
-"$cli" run --name other -- true
-[[ $(cat "$WORKER/dispatch") == $'runraft\nrunraft\nother' ]]
-echo "PASS: cold start, reuse, exact argv, exit 42, uncertain state, failed sync, serialization, interruption, expiration and named worker"
-
-# A cold start must show progress on stderr while the worker is still starting.
-ack="$tmp/ack"
-FAKE_ACK="$ack" "$cli" run --name streamer -- sh -c 'echo remote-out; exit 42' >"$tmp/out" 2>"$tmp/err" &
-pid=$!
-for _ in {1..600}; do grep -q '^progress-marker streamer' "$tmp/err" && break; sleep .05; done
-grep -q '^progress-marker streamer' "$tmp/err"
-kill -0 "$pid"
-before=$(grep -cx exec "$WORKER/events")
-grep -q 'Preparing worker streamer' "$tmp/err"
-touch "$ack"
-code=0
-wait "$pid" || code=$?
-[[ $code == 42 && $(cat "$tmp/out") == remote-out && $(grep -cx exec "$WORKER/events") == $((before + 1)) ]]
-grep -q 'Synced .* files to streamer' "$tmp/err"
-echo "PASS: trust/untrust, denied inputs, progress before completion, exact stdout and exit 42"
-
-# Exercise the exact documented command from a nested directory through PATH.
-mkdir -p "$HOME/.local/bin" tests
-ln -s "$cli" "$HOME/.local/bin/runraft"
-runraft skill > "$tmp/instructions"
-grep -Fxq "runraft run -- ${RUN_CMD[*]}" "$tmp/instructions"
-cat > tests/check.sh <<'SH'
-test $# -eq 0
-echo skill-example-ok
-printf 'Ran 1 test in 0.0s\nOK\n' >&2
-SH
-[[ $(cat "$WORKER/dispatch") == $'runraft\nrunraft\nother\nstreamer' ]]
-code=0
-runraft run -- "${RUN_CMD[@]}" > "$tmp/example" 2> "$tmp/example.err" || code=$?
-[[ $code == 0 && $(cat "$tmp/example") == skill-example-ok ]]
-suite_passed "$tmp/example.err"
-[[ $(grep -c '^runraft$' "$WORKER/dispatch") == 2 ]]
-echo "PASS: README command on synthetic worker, pass signal and exit 0"
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo 'example=passed (exit 0)' >> "$GITHUB_OUTPUT"; fi
-sync\nexec' ]]
+[[ $(cat "$WORKER/events") == $'sync\nexec' ]]
 "$cli" trust
 echo "PASS: queued command denied before worker preparation and sync"
 
