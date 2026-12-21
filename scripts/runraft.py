@@ -91,6 +91,14 @@ def install_iroh(destination):
             time.sleep(2 ** attempt)
 
 
+INSTALL_HINTS = {
+    "gh": "Install the GitHub CLI (https://cli.github.com), then run gh auth login.",
+    "git": "Install Git and make it available on PATH.",
+    "ssh": "Install an OpenSSH client (for example apt install openssh-client).",
+    "ssh-keygen": "Install an OpenSSH client (for example apt install openssh-client).",
+}
+
+
 def run(*args, capture=True, **kwargs):
     return subprocess.run(args, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None, **kwargs).stdout
@@ -271,7 +279,7 @@ def wait_ready(session):
     deadline = time.monotonic() + 300
     ready = STATE / "ready"
     ready.unlink(missing_ok=True)
-    print("Waiting for SSH access...", flush=True)
+    print("[" + INSTANCE_NAME + "] Waiting for SSH access...", flush=True)
     while time.monotonic() < deadline:
         run_id = find_run(session)
         if run_id:
@@ -299,7 +307,7 @@ def wait_ready(session):
                 while time.monotonic() < deadline:
                     if probe_ssh():
                         ready.touch(mode=0o600)
-                        print("Ready:", info["url"])
+                        print("[" + INSTANCE_NAME + "] Ready:", info["url"])
                         print("Connect: task ssh NAME=" + INSTANCE_NAME)
                         print("Stop:    task down NAME=" + INSTANCE_NAME)
                         return
@@ -317,19 +325,19 @@ def up(minutes):
         raise RuntimeError("TIMEOUT must be between 5 and 360 minutes.")
     for name in ("gh", "git", "ssh", "ssh-keygen"):
         if not shutil.which(name):
-            raise RuntimeError("Missing prerequisite: " + name + ". See README quick start.")
+            raise RuntimeError("Missing prerequisite: " + name + ". " + INSTALL_HINTS[name])
     if STATE.exists():
         if not SESSION.is_file():
             raise RuntimeError("Incomplete local state. Check .runraft before proceeding.")
         session = read_session()
-        print("Reconnecting to the existing session; original lifetime is unchanged.", flush=True)
+        print("[" + INSTANCE_NAME + "] Reconnecting to the existing session; original lifetime is unchanged.", flush=True)
         wait_ready(session)
         return
     if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
         result = subprocess.run(["gh", "auth", "status", "--hostname", "github.com"],
                                 capture_output=True, timeout=30)
         if result.returncode:
-            raise RuntimeError("GitHub login required. Run gh auth login, then task up.")
+            raise RuntimeError("GitHub authentication missing. Run gh auth login (or set GH_TOKEN/GITHUB_TOKEN), then retry.")
     repo = repo_name()
     # REST also works with the short-lived GITHUB_TOKEN in a controller job.
     details = json.loads(gh_read("api", "repos/" + repo))
@@ -357,7 +365,7 @@ def up(minutes):
         # No dispatch has happened yet; clean incomplete local state.
         shutil.rmtree(STATE)
         raise
-    print("Starting " + session["repo"] + " (" + str(minutes) + " min)...", flush=True)
+    print("[" + INSTANCE_NAME + "] Starting a new worker for " + session["repo"] + " (" + str(minutes) + " min)...", flush=True)
     gh("workflow", "run", WORKFLOW, "-R", session["repo"], "--ref", ref,
        "-f", "session=" + session["id"], "-f", "public_key=" + public_key,
        "-f", "minutes=" + str(minutes))
@@ -379,7 +387,7 @@ def ensure(minutes):
                     raise RuntimeError("Session did not expire normally. Check status and run down.")
                 down()
             elif (STATE / "ready").is_file() and probe_ssh():
-                print("Reusing ready worker.")
+                print("[" + INSTANCE_NAME + "] Reusing ready worker.")
                 return
     # up reconnects to unresolved state without repeating the dispatch.
     up(minutes)

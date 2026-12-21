@@ -26,7 +26,7 @@ func run(python, controller string, args []string) error {
 		return err
 	}
 	if _, err := exec.LookPath("rsync"); err != nil {
-		return fmt.Errorf("install rsync 3.2.3+ before running remote commands: %w", err)
+		return fmt.Errorf("rsync not found; install rsync 3.2.3+ (for example apt install rsync or brew install rsync) before running remote commands: %w", err)
 	}
 
 	// Keep the lock outside the ephemeral session so expiry cannot replace it.
@@ -48,6 +48,7 @@ func run(python, controller string, args []string) error {
 		return err
 	}
 
+	fmt.Fprintf(os.Stderr, "Preparing worker %s (reusing it if ready, otherwise starting one)...\n", name)
 	ensure := exec.Command(python, controller, "--name", name, "ensure")
 	ensure.Stdout, ensure.Stderr = os.Stderr, os.Stderr
 	if err := ensure.Run(); err != nil {

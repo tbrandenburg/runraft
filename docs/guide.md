@@ -4,7 +4,7 @@
 
 ## Requirements and setup
 
-The controller needs Go Task 3.44+, GitHub CLI, Git, Python 3.9+, and OpenSSH
+The controller needs Go Task 3.44+, GitHub CLI, Git 2.37+, Python 3.9+, and OpenSSH
 (`ssh`, `ssh-keygen`). Ansible is optional. Iroh is downloaded automatically
 and verified against a pinned release digest. Linux x86-64 is live-tested;
 Linux ARM64 and Apple Silicon macOS have pinned assets but are not yet
@@ -24,8 +24,14 @@ point to your writable GitHub repository. Enable Actions on a fork in the
 GitHub UI if required. There is no separate relay registration, repository
 secret or registered SSH key to configure.
 
-RunRaft dispatches the workflow on the repository's default branch. Commit
-changes to that branch before using them remotely.
+RunRaft dispatches the workflow code on the repository's default branch, so
+changes to the workflow, scripts or controller must be on that branch to take
+effect remotely. Local edits to your project do not need to be pushed:
+`runraft trust` and `runraft untrust` manage the user-level
+`runraft.trustedRoot` Git setting for the current checkout. They need no
+worker, GitHub access or Python. `runraft run` never grants trust itself. It
+syncs the trusted checkout (one way, local to remote) before
+running your command. `task exec` and `runraft exec` do not sync files.
 
 ## Lifecycle
 
@@ -127,7 +133,9 @@ command is automatically replayed.
 
 | Symptom | Action |
 | --- | --- |
-| Missing prerequisite or login | Install the missing tool or run `gh auth login`. |
+| Missing prerequisite or login | Install the tool named in the error or run `gh auth login` (`GH_TOKEN`/`GITHUB_TOKEN` also work). |
+| `untrusted workspace` | Review the project, then run `runraft trust` inside it. Revoke with `runraft untrust`; this does not erase files already sent. |
+| `runraft: command not found` after install | Add `~/.local/bin` to `PATH`: `export PATH="$HOME/.local/bin:$PATH"`. |
 | No write access | Fork and clone the fork rather than the upstream project. |
 | Workflow disabled | Enable Actions on your fork and retry. |
 | Startup interrupted or SSH unavailable | Run `task status`, then repeat `task up` to rediscover the same session. |

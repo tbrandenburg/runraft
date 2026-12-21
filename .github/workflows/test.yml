@@ -47,7 +47,7 @@ jobs:
         id: remote
         timeout-minutes: 2
         run: |
-          bash -n tests/run-live.sh
+          for script in tests/run-live.sh tests/onboarding.sh; do bash -n "$script"; done
           go build -race -o "$RUNNER_TEMP/runraft-race" .
           GORACE=atexit_sleep_ms=0 bash tests/run.sh "$RUNNER_TEMP/runraft-race"
       - name: Report CLI checks
@@ -77,5 +77,5 @@ jobs:
           fi
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
 
-          Uses a fake controller. No remote worker dispatched.
+          Synthetic result only: README quick-start lines checked in order, trust and revocation block dispatch, and the README test command passes against a fake worker. Nothing was provisioned; live evidence is reported separately by the integration workflow.
           EOF

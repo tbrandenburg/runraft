@@ -16,11 +16,10 @@
 </div>
 
 ```sh
-task up
-task ssh
-# Work on the runner; exit the remote shell when done.
-task down
+runraft run -- python3 -m unittest discover -s tests
 ```
+
+`runraft run` starts a disposable GitHub-hosted Ubuntu runner if needed, syncs your trusted local checkout to it (one way, local to remote), runs the command there and passes through its output and exit status. Later runs reuse the same runner. Only projects whose Git origin matches the RunRaft repository are eligible; arbitrary folders are not supported.
 
 RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment for development and integration testing of your project. Use the tools you already know: OpenSSH, SCP, Ansible and [Go Task](https://taskfile.dev/).
 
@@ -31,73 +30,66 @@ RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment fo
 
 ## Quick start
 
-Install [Go Task 3.44+](https://taskfile.dev/installation/), [GitHub CLI](https://cli.github.com/), Git, Python 3.9+ and OpenSSH. A GitHub account with write access to the repository is required.
+**Before you start.** You need a Linux x86-64 controller (the tested platform), a GitHub account with write access to the repository, and these tools: Git 2.37+, [GitHub CLI](https://cli.github.com/), [Go Task 3.44+](https://taskfile.dev/installation/), Go 1.25+, Python 3.9+, OpenSSH and rsync 3.2.3+ (also needed on the runner, which provides it). The checkout and its controller must have matching GitHub origins, and the controller checkout must stay in place because the installed CLI links to it. If GitHub prompts you to enable Actions on a new fork, enable it. GitHub usage policies, quotas and billing apply.
 
-**1. Fork and clone**
+**1. One-time setup (interactive).** Skip fork and clone if you already have a writable clone of RunRaft.
 
 ```sh
 gh auth login
 gh repo fork tbrandenburg/runraft --clone
 cd runraft
+# Enable Actions on the fork if needed.
 ```
 
-Already have a writable clone? Skip the fork step. If GitHub prompts you to enable Actions on a new fork, enable it before starting.
-
-**2. Start a runner**
-
-```sh
-task up
-task exec -- uname -a
-task ssh
-```
-
-**3. Stop it**
-
-Exit the remote shell, then run:
-
-```sh
-task down
-```
-
-The default session is 60 minutes. For a new session with a longer lifetime, use `task up TIMEOUT=360`. GitHub's six-hour job limit includes setup; six hours of uninterrupted SSH are not guaranteed.
-
-## Optional global CLI
-
-From the checkout, with Go 1.25+ installed, run:
+**2. Install the CLI (repeatable).**
 
 ```sh
 task install
 export PATH="$HOME/.local/bin:$PATH"  # also add to your shell profile
-cd /tmp
-runraft status
-runraft up
-runraft exec -- uname -a
+```
+
+**3. Review, then trust.** Pause here. Review tracked files, untracked files and exclusions (`.runraftignore`): everything not ignored is uploaded to the runner. Then authorize this exact checkout root.
+
+```sh
+runraft trust
+```
+
+`runraft trust` records the exact checkout root (run it in any subdirectory) in your user-level Git configuration. It needs a GitHub origin matching the controller, never contacts GitHub, starts no worker and sends no files.
+
+**4. Run the tests remotely, then stop the worker.**
+
+```sh
+runraft run -- python3 -m unittest discover -s tests
 runraft down
 ```
+
+Success looks like the standard unittest summary from the runner, ending in `OK`, for example `Ran N tests in 0.1s` followed by `OK` (the count and time vary). The command exits with the remote status, so a failing test fails the command. Edit a file locally and rerun the same `runraft run` line: changes are synced to the reused runner. Run `runraft down` even when the command failed; it cancels the runner and removes local state. Otherwise the runner ends after the default 60-minute lifetime. While a worker starts, progress (worker name, new or reused, waiting for SSH, ready, files synced) appears on stderr. Revoke trust when finished or before replacing the checkout. This stops future syncs; it does not erase files already sent to a runner:
+
+```sh
+runraft untrust
+```
+
+Problems? See [troubleshooting](docs/guide.md#troubleshooting). CI checks that these quick-start commands stay in order, runs the test command against a synthetic worker on every pull request, and runs the whole journey against a real worker in the [integration workflow](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml). Interactive login, forking, enabling Actions and your file review stay manual; see [reliability](docs/reliability.md#onboarding-journey).
+
+**5. Hand it to your agent.** Ask your agent to run `runraft skill` and follow the printed instructions when a remote Linux worker would help. The agent must read this output; it is the embedded [SKILL.md](skills/runraft/SKILL.md), written to stdout. It leaves agent configuration untouched and works offline without Python or a worker.
+
+```sh
+runraft skill
+```
+
+## More about the CLI
 
 The installer links `~/.local/bin/runraft` to a binary in this checkout.
 Keep the checkout in place and rerun `task install` after updating it.
 Use `task uninstall` from the same checkout to remove the CLI. This
 leaves session state alone. Stop active runners separately.
 
-The CLI passes arguments to the existing Python controller. All quick-start
-prerequisites still apply. Put options before the command, for example
-`runraft --name web up`, `runraft --name web ssh`,
-`runraft inventory` or `runraft --name web down`.
-Use `runraft --help` for the controller options.
-Commands use this checkout's GitHub origin and sessions from any directory.
-`exec` runs remotely without uploading files from the current directory.
-
-### Agent instructions
-
-Ask your agent to run `runraft skill` and follow the printed instructions
-when a remote Linux worker would help. The command writes the embedded
-[SKILL.md](skills/runraft/SKILL.md) to stdout. It leaves agent configuration
-untouched and works offline without Python or a worker.
-
-```sh
-runraft skill
-```
+The CLI passes arguments to the existing Python controller. Put options
+before the command, for example `runraft --name web up`,
+`runraft --name web ssh`, `runraft inventory` or `runraft --name web down`.
+Use `runraft --help` for the controller options. Commands use this
+checkout's GitHub origin and sessions from any directory. `exec` runs
+remotely without uploading files; only `run` syncs.
 
 ### Run from a trusted checkout
 
@@ -111,12 +103,12 @@ After reviewing the checkout and its untracked files, authorize its exact
 root from inside that project. Then run a command from any subdirectory.
 
 ```sh
-git config --global --add runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft trust
 runraft run -- pytest -q
 runraft run --name worker -- sh -c 'make build && make test'
 
 # Revoke trust when finished
-git config --global --fixed-value --unset-all runraft.trustedRoot "$(git rev-parse --show-toplevel)"
+runraft untrust
 ```
 
 Progress goes to stderr. Remote output and exit status pass through.
@@ -137,6 +129,8 @@ Excluding a previously uploaded file does not erase the old copy. Tear
 down the worker if sensitive content was sent.
 
 ## Commands
+
+SSH, Ansible and the Task lifecycle commands below are the lower-level interface; the [quick start](#quick-start) is the main path.
 
 | Command | What it does |
 | --- | --- |

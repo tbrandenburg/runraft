@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+
+	"github.com/tbrandenburg/runraft/internal/workspace"
 )
 
 //go:embed skills/runraft/SKILL.md
@@ -26,13 +28,22 @@ func launch(binary string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(args) > 0 && (args[0] == "trust" || args[0] == "untrust") {
+		if len(args) != 1 {
+			return fmt.Errorf("usage: runraft %s (run it inside the checkout)", args[0])
+		}
+		if args[0] == "untrust" {
+			return workspace.Untrust(os.Stdout, ".")
+		}
+		return workspace.Trust(os.Stdout, ".", filepath.Dir(path))
+	}
 	controller := filepath.Join(filepath.Dir(path), "scripts", "instances.py")
 	if info, err := os.Stat(controller); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("missing %s; run task install from the RunRaft checkout", controller)
 	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
-		return fmt.Errorf("install Python 3.9+ and make python3 available on PATH: %w", err)
+		return fmt.Errorf("python3 not found; install Python 3.9+ (for example apt install python3 or brew install python) and make python3 available on PATH: %w", err)
 	}
 
 	if len(args) > 0 && args[0] == "run" {
@@ -43,6 +54,8 @@ func launch(binary string, args []string) error {
 	}
 	if len(args) == 1 && args[0] == "--help" {
 		fmt.Println("runraft skill (print embedded agent instructions)")
+		fmt.Println("runraft trust (authorize the current reviewed checkout for remote runs)")
+		fmt.Println("runraft untrust (revoke that authorization; files already sent are not erased)")
 		fmt.Println("runraft run [--name NAME] -- COMMAND [ARG...] (sync a trusted project and run remotely)")
 	}
 
