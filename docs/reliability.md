@@ -61,10 +61,10 @@ Not covered by CI: interactive `gh auth login`, forking, enabling Actions on a f
 
 The live job writes a step summary with tested SHA, platform, expected versus actual results, dispatch count, worker reuse, cleanup status and elapsed seconds from a monotonic clock (`/proc/uptime`): first useful result (start of CLI installation through the first passing suite, target under 120 s), cold call (target under 60 s), warm call and teardown (stop request through confirmed removal). Timings are observational and never fail a job; functional regressions do. Skipped or failed steps are reported as such. The summary contains no secrets, environment dumps, private paths or file contents.
 
-Run links (the coordinator fills these in):
+Run links for the change that introduced this journey (commit 02a7048; the timing table is in the live run summary):
 
-- Final pull request run (synthetic): PLACEHOLDER-PR-RUN-LINK
-- Live integration run: PLACEHOLDER-LIVE-RUN-LINK
+- Final pull request run (synthetic): [RunRaft tests, pull request #14](https://github.com/tbrandenburg/runraft/actions/runs/50795925014)
+- Live integration run: [cross-runner integration, successful](https://github.com/tbrandenburg/runraft/actions/runs/50795915328)
 
 ## Agent placement and worker expiry
 
