@@ -42,7 +42,9 @@ jobs:
           go test -race ./...
       - name: Test installation and command forwarding
         id: install
-        run: bash tests/install.sh
+        run: |
+          bash tests/install.sh
+          bash tests/install-release.sh
       - name: Run with synthetic dispatch and local SSH
         id: remote
         timeout-minutes: 2

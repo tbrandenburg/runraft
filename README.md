@@ -30,7 +30,7 @@ RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment fo
 
 ## Quick start
 
-**Before you start.** You need a Linux x86-64 controller (the tested platform), a GitHub account with write access to the repository, and these tools: Git 2.37+, [GitHub CLI](https://cli.github.com/), [Go Task 3.44+](https://taskfile.dev/installation/), Go 1.25+, OpenSSH and rsync 3.2.3+ (also needed on the runner, which provides it). The checkout and its controller must have matching GitHub origins, and the controller checkout must stay in place because the installed CLI links to it. If GitHub prompts you to enable Actions on a new fork, enable it. GitHub usage policies, quotas and billing apply.
+**Before you start.** You need a Linux x86-64 controller (the tested platform), a GitHub account with write access to the repository, and these tools: Git 2.37+, [GitHub CLI](https://cli.github.com/), [Go Task 3.44+](https://taskfile.dev/installation/), OpenSSH and rsync 3.2.3+ (also needed on the runner, which provides it). The checkout and its controller must have matching GitHub origins, and the controller checkout must stay in place because the installed CLI links to it. Go 1.25+ is optional: without it the installer downloads the prebuilt release binary. If GitHub prompts you to enable Actions on a new fork, enable it. GitHub usage policies, quotas and billing apply.
 
 **1. One-time setup (interactive).** Skip fork and clone if you already have a writable clone of RunRaft.
 
@@ -47,6 +47,8 @@ cd runraft
 task install
 export PATH="$HOME/.local/bin:$PATH"  # also add to your shell profile
 ```
+
+With Go 1.25+ on your PATH the installer builds from source. Without Go it downloads the latest release binary with `gh` and verifies its SHA-256 checksum. Set `RUNRAFT_INSTALL=release` to use the release binary even when Go is present. If your fork has no release, it falls back to the `tbrandenburg/runraft` release.
 
 **3. Review, then trust.** Pause here. Review tracked files, untracked files and exclusions (`.runraftignore`): everything not ignored is uploaded to the runner. Then authorize this exact checkout root.
 

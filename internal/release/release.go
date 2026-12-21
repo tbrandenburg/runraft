@@ -28,13 +28,14 @@ type Runner func(name string, args ...string) (string, error)
 // Release holds the command runner and output stream.
 type Release struct {
 	Run   Runner
+	Build Runner // long-timeout runner for go build; falls back to Run when nil
 	Out   io.Writer
 	Sleep func(time.Duration)
 }
 
 // New returns a Release that shells out to git and gh.
 func New(out io.Writer) *Release {
-	return &Release{Run: execRun, Out: out, Sleep: time.Sleep}
+	return &Release{Run: execRun, Build: execBuild, Out: out, Sleep: time.Sleep}
 }
 
 func execRun(name string, args ...string) (string, error) {
@@ -228,12 +229,23 @@ func (r *Release) Publish(bump string) error {
 		}
 	}
 	fmt.Fprintf(r.Out, "Publishing %s from %s\n", tag, sha)
+	dir, err := os.MkdirTemp("", "runraft-release-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	// Build before tagging so a build failure leaves no tag behind.
+	assets, err := r.buildAssets(dir)
+	if err != nil {
+		return fmt.Errorf("build release binary: %w", err)
+	}
 	// A non-forced push cannot overwrite a tag pointing to a different commit.
 	if _, err := r.Run("git", "push", "origin", sha+":refs/tags/"+tag); err != nil {
 		return err
 	}
-	url, err := r.Run("gh", "release", "create", tag, "-R", repo, "--verify-tag",
-		"--title", "RunRaft "+tag, "--generate-notes")
+	args := append([]string{"release", "create", tag, "-R", repo, "--verify-tag",
+		"--title", "RunRaft " + tag, "--generate-notes"}, assets...)
+	url, err := r.Run("gh", args...)
 	if err != nil {
 		return fmt.Errorf("Tag may exist but release creation failed. Check GitHub; if needed run gh release create %s -R %s --verify-tag --generate-notes.", tag, repo)
 	}
