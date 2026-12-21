@@ -17,6 +17,10 @@ readme_check() {
     if [[ -z $line ]]; then echo "README quick start is missing or reordered at: $cmd" >&2; return 1; fi
     from=$((line + 1))
   done
+  # The README must not point at a script a fresh clone does not contain.
+  if ! git -C "$(dirname "$readme")" ls-files --error-unmatch "${RUN_CMD[1]}" >/dev/null 2>&1; then
+    echo "README run command uses ${RUN_CMD[1]}, which is not tracked in the repository" >&2; return 1
+  fi
 }
 
 # Test summary on stderr must show a nonempty passing suite. CR is stripped
