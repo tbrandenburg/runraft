@@ -49,21 +49,12 @@ sudo /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
 ssh-keyscan -T 5 -p 22222 -t ed25519 127.0.0.1 > "$dir/local_host_scan" 2>&1 || { echo "Local OpenSSH handshake failed" >&2; exit 1; }
 echo "Local OpenSSH handshake verified."
 
-python3 scripts/runraft.py install-iroh "$dir/iroh-ssh"
+go run . install-iroh "$dir/iroh-ssh"
 bash scripts/iroh-start.sh
 export ENDPOINT_HOST="$(cat "$dir/iroh.endpoint")"
 
-python3 - <<'PY'
-import json
-import os
-from pathlib import Path
-directory = Path(os.environ["RUNNER_TEMP"]) / "runraft"
-key = " ".join((directory / "host_key.pub").read_text().split()[:2])
-data = {"session": os.environ["SESSION_ID"], "run_id": os.environ["GITHUB_RUN_ID"],
-        "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")),
-        "transport": "iroh", "host": os.environ["ENDPOINT_HOST"],
-        "port": 22,
-        "user": "runner", "host_key": key}
-(directory / "endpoint.json").write_text(json.dumps(data) + "\n")
-print("Endpoint metadata prepared.")
-PY
+jq -n --arg session "$SESSION_ID" --arg run "$GITHUB_RUN_ID" --argjson attempt "${GITHUB_RUN_ATTEMPT:-1}" \
+  --arg host "$ENDPOINT_HOST" --arg key "$(cut -d" " -f1,2 "$dir/host_key.pub")" \
+  '{session: $session, run_id: $run, attempt: $attempt, transport: "iroh", host: $host, port: 22, user: "runner", host_key: $key}' \
+  > "$dir/endpoint.json"
+echo "Endpoint metadata prepared."

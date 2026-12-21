@@ -44,7 +44,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: task up TIMEOUT=$((SOAK_MINUTES + 8))
       - name: Observe continuous SSH and fresh connection health
-        run: python3 tests/soak.py --minutes "$SOAK_MINUTES" --output "$RUNNER_TEMP/runraft-soak"
+        run: bash tests/soak.sh --minutes "$SOAK_MINUTES" --output "$RUNNER_TEMP/runraft-soak"
       - name: Cancel target even on failure
         if: always()
         env:

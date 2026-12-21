@@ -2,7 +2,7 @@
 # Shared helpers for the README onboarding journey tests. Source it; run it with
 # "demo" to preview the step summary with sample data. Never executes Markdown.
 
-RUN_CMD=(python3 -m unittest discover -s tests)
+RUN_CMD=(sh tests/check.sh)
 
 # Monotonic seconds since boot; immune to wall clock changes.
 mono() { awk '{print $1}' /proc/uptime; }
@@ -24,9 +24,13 @@ readme_check() {
     if [[ -z $line ]]; then echo "README quick start is missing or reordered at: $cmd" >&2; return 1; fi
     from=$((line + 1))
   done
+  # The README must not point at a script a fresh clone does not contain.
+  if ! git -C "$(dirname "$readme")" ls-files --error-unmatch "${RUN_CMD[1]}" >/dev/null 2>&1; then
+    echo "README run command uses ${RUN_CMD[1]}, which is not tracked in the repository" >&2; return 1
+  fi
 }
 
-# Unittest summary on stderr must show a nonempty passing suite. CR is stripped
+# Test summary on stderr must show a nonempty passing suite. CR is stripped
 # in case the transport allocated a terminal.
 suite_passed() {
   local text n

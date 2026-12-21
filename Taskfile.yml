@@ -1,6 +1,9 @@
 version: '3'
 silent: true
 
+env:
+  RUNRAFT_ROOT: '{{.ROOT_DIR}}'
+
 tasks:
   default:
     cmds:
@@ -13,7 +16,7 @@ tasks:
       RUNRAFT_COUNT: '{{.COUNT | default "1"}}'
       RUNRAFT_TIMEOUT: '{{.TIMEOUT | default "60"}}'
     cmds:
-      - python3 scripts/instances.py --name "$RUNRAFT_NAME" --count "$RUNRAFT_COUNT" --timeout "$RUNRAFT_TIMEOUT" up
+      - go run . --name "$RUNRAFT_NAME" --count "$RUNRAFT_COUNT" --timeout "$RUNRAFT_TIMEOUT" up
 
   ssh:
     desc: Open an interactive shell (NAME=runraft)
@@ -21,28 +24,28 @@ tasks:
     env:
       RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/instances.py --name "$RUNRAFT_NAME" ssh
+      - go run . --name "$RUNRAFT_NAME" ssh
 
   exec:
     desc: Execute remotely (NAME=runraft, task exec -- uname -a)
     env:
       RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/instances.py --name "$RUNRAFT_NAME" exec {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
+      - go run . --name "$RUNRAFT_NAME" exec {{range .CLI_ARGS_LIST}}{{shellQuote .}} {{end}}
 
   inventory:
     desc: Print combined or selected Ansible inventory (NAME optional)
     env:
       RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/instances.py --name "$RUNRAFT_NAME" inventory
+      - go run . --name "$RUNRAFT_NAME" inventory
 
   status:
     desc: Show all or selected instance status (NAME optional)
     env:
       RUNRAFT_NAME: '{{.NAME | default ""}}'
     cmds:
-      - python3 scripts/instances.py --name "$RUNRAFT_NAME" status
+      - go run . --name "$RUNRAFT_NAME" status
 
   down:
     desc: Stop an instance (NAME=runraft) or all (ALL=true)
@@ -50,7 +53,7 @@ tasks:
       RUNRAFT_NAME: '{{.NAME | default ""}}'
       RUNRAFT_ALL: '{{.ALL | default "false"}}'
     cmds:
-      - python3 scripts/instances.py --name "$RUNRAFT_NAME" --all "$RUNRAFT_ALL" down
+      - go run . --name "$RUNRAFT_NAME" --all "$RUNRAFT_ALL" down
 
   install:
     cmds:
@@ -65,15 +68,20 @@ tasks:
     env:
       RUNRAFT_BUMP: '{{.bump | default ""}}'
     cmds:
-      - python3 scripts/release.py "$RUNRAFT_BUMP"
+      - go run . release "$RUNRAFT_BUMP"
 
   test:
     cmds:
-      - python3 -m unittest discover -s tests -v
+      - go test ./...
       - bash -n scripts/runner.sh
       - bash -n scripts/iroh-start.sh
       - bash -n scripts/supervise.sh
       - bash -n tests/integration.sh
       - bash -n tests/isolation.sh
       - bash -n tests/multi.sh
+      - bash -n tests/agent-choice.sh
+      - bash -n tests/agent-placement.sh
+      - bash -n tests/soak.sh
+      - bash -n tests/install-release.sh
+      - bash tests/agent-dag.sh
       - bash tests/cli.sh

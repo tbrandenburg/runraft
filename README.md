@@ -16,7 +16,7 @@
 </div>
 
 ```sh
-runraft run -- python3 -m unittest discover -s tests
+runraft run -- sh tests/check.sh
 ```
 
 `runraft run` starts a disposable GitHub-hosted Ubuntu runner if needed, syncs your trusted local checkout to it (one way, local to remote), runs the command there and passes through its output and exit status. Later runs reuse the same runner. Only projects whose Git origin matches the RunRaft repository are eligible; arbitrary folders are not supported.
@@ -30,7 +30,7 @@ RunRaft turns a GitHub-hosted Ubuntu runner into a disposable SSH environment fo
 
 ## Quick start
 
-**Before you start.** You need a Linux x86-64 controller (the tested platform), a GitHub account with write access to the repository, and these tools: Git 2.37+, [GitHub CLI](https://cli.github.com/), [Go Task 3.44+](https://taskfile.dev/installation/), Go 1.25+, Python 3.9+, OpenSSH and rsync 3.2.3+ (also needed on the runner, which provides it). The checkout and its controller must have matching GitHub origins, and the controller checkout must stay in place because the installed CLI links to it. If GitHub prompts you to enable Actions on a new fork, enable it. GitHub usage policies, quotas and billing apply.
+**Before you start.** You need a Linux x86-64 controller (the tested platform), a GitHub account with write access to the repository, and these tools: Git 2.37+, [GitHub CLI](https://cli.github.com/), [Go Task 3.44+](https://taskfile.dev/installation/), OpenSSH and rsync 3.2.3+ (also needed on the runner, which provides it). The checkout and its controller must have matching GitHub origins, and the controller checkout must stay in place because the installed CLI links to it. Go 1.25+ is optional: without it the installer downloads the prebuilt release binary. If GitHub prompts you to enable Actions on a new fork, enable it. GitHub usage policies, quotas and billing apply.
 
 **1. One-time setup (interactive).** Skip fork and clone if you already have a writable clone of RunRaft.
 
@@ -48,6 +48,8 @@ task install
 export PATH="$HOME/.local/bin:$PATH"  # also add to your shell profile
 ```
 
+With Go 1.25+ on your PATH the installer builds from source. Without Go it downloads the latest release binary with `gh` and verifies its SHA-256 checksum. Set `RUNRAFT_INSTALL=release` to use the release binary even when Go is present. If your fork has no release, it falls back to the `tbrandenburg/runraft` release.
+
 **3. Review, then trust.** Pause here. Review tracked files, untracked files and exclusions (`.runraftignore`): everything not ignored is uploaded to the runner. Then authorize this exact checkout root.
 
 ```sh
@@ -59,11 +61,11 @@ runraft trust
 **4. Run the tests remotely, then stop the worker.**
 
 ```sh
-runraft run -- python3 -m unittest discover -s tests
+runraft run -- sh tests/check.sh
 runraft down
 ```
 
-Success looks like the standard unittest summary from the runner, ending in `OK`, for example `Ran N tests in 0.1s` followed by `OK` (the count and time vary). The command exits with the remote status, so a failing test fails the command. Edit a file locally and rerun the same `runraft run` line: changes are synced to the reused runner. Run `runraft down` even when the command failed; it cancels the runner and removes local state. Otherwise the runner ends after the default 60-minute lifetime. While a worker starts, progress (worker name, new or reused, waiting for SSH, ready, files synced) appears on stderr. Revoke trust when finished or before replacing the checkout. This stops future syncs; it does not erase files already sent to a runner:
+Success looks like the test summary from the runner, ending in `OK`, for example `Ran N tests` followed by `OK` (the count and time vary). The command exits with the remote status, so a failing test fails the command. Edit a file locally and rerun the same `runraft run` line: changes are synced to the reused runner. Run `runraft down` even when the command failed; it cancels the runner and removes local state. Otherwise the runner ends after the default 60-minute lifetime. While a worker starts, progress (worker name, new or reused, waiting for SSH, ready, files synced) appears on stderr. Revoke trust when finished or before replacing the checkout. This stops future syncs; it does not erase files already sent to a runner:
 
 ```sh
 runraft untrust
@@ -71,7 +73,7 @@ runraft untrust
 
 Problems? See [troubleshooting](docs/guide.md#troubleshooting). CI checks that these quick-start commands stay in order, runs the test command against a synthetic worker on every pull request, and runs the whole journey against a real worker in the [integration workflow](https://github.com/tbrandenburg/runraft/actions/workflows/integration.yml). Interactive login, forking, enabling Actions and your file review stay manual; see [reliability](docs/reliability.md#onboarding-journey).
 
-**5. Hand it to your agent.** Ask your agent to run `runraft skill` and follow the printed instructions when a remote Linux worker would help. The agent must read this output; it is the embedded [SKILL.md](skills/runraft/SKILL.md), written to stdout. It leaves agent configuration untouched and works offline without Python or a worker.
+**5. Hand it to your agent.** Ask your agent to run `runraft skill` and follow the printed instructions when a remote Linux worker would help. The agent must read this output; it is the embedded [SKILL.md](skills/runraft/SKILL.md), written to stdout. It leaves agent configuration untouched and works offline without a worker.
 
 ```sh
 runraft skill
@@ -84,7 +86,7 @@ Keep the checkout in place and rerun `task install` after updating it.
 Use `task uninstall` from the same checkout to remove the CLI. This
 leaves session state alone. Stop active runners separately.
 
-The CLI passes arguments to the existing Python controller. Put options
+The CLI passes arguments to the Go controller. Put options
 before the command, for example `runraft --name web up`,
 `runraft --name web ssh`, `runraft inventory` or `runraft --name web down`.
 Use `runraft --help` for the controller options. Commands use this

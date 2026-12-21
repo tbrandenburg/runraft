@@ -5,14 +5,12 @@ set -euo pipefail
 # Assert rather than silently repair shared descriptors. This identifies the
 # first stage that corrupts the controller's standard streams.
 check_fds() {
-  python3 -c '
-import os
-import sys
-flags = [os.get_blocking(fd) for fd in (0, 1, 2)]
-print(f"FD_CHECK {sys.argv[1]}: {flags}", flush=True)
-if not all(flags):
-    raise SystemExit("Unexpected nonblocking controller stream")
-' "$1"
+  local fd flags
+  for fd in 0 1 2; do
+    flags=$(awk '/^flags:/ {print $2}' "/proc/$$/fdinfo/$fd")
+    echo "FD_CHECK $1: fd $fd flags $flags"
+    (( (8#$flags & 8#4000) == 0 )) || { echo "Unexpected nonblocking controller stream" >&2; exit 1; }
+  done
 }
 # These test commands never consume input. Do not expose the parent shell's
 # stdin to SSH, especially when deliberately interrupting the connection.
@@ -27,7 +25,7 @@ task exec -- uname -a </dev/null
 # Cloud images may share /etc/machine-id. Verify independent writable state
 # using a controller-created random marker and a target-created random marker.
 scratch=$(mktemp -d)
-marker="/tmp/runraft-isolation-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+marker="/tmp/runraft-isolation-$(uuidgen | tr -d -)"
 trap 'rm -rf "$scratch"; rm -f "$marker.controller"' EXIT
 printf 'controller\n' > "$marker.controller"
 remote -F .runraft/instances/runraft/ssh_config runraft "test ! -e '$marker.controller' && printf 'target\\n' > '$marker.target'"
@@ -50,33 +48,18 @@ test "$(printf 'pipe input' | task exec -- cat)" = 'pipe input'
 check_fds before-security-tests
 ansible -i "$(task inventory)" all -m ping </dev/null
 # Exercise the actual multiplexed connection rather than only testing the config.
-python3 - <<'PY'
-import json
-from pathlib import Path
-session = json.loads(Path(".runraft/instances/runraft/session.json").read_text())
-socket = Path.home() / ".runraft-cp" / ("runraft-" + session["id"])
-assert socket.is_socket(), f"Ansible control socket not found: {socket}"
-print("MULTIPLEX_PASS: session-specific SSH master exists")
-PY
+socket="$HOME/.runraft-cp/runraft-$(jq -er .id .runraft/instances/runraft/session.json)"
+test -S "$socket" || { echo "Ansible control socket not found: $socket" >&2; exit 1; }
+echo "MULTIPLEX_PASS: session-specific SSH master exists"
 
 # Negative controls: use an otherwise identical config but a wrong key.
 check_fds before-negative-auth
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/wrong"
-python3 - "$scratch" <<'PY'
-from pathlib import Path
-import sys
-scratch = Path(sys.argv[1])
-config = Path(".runraft/instances/runraft/ssh_config").read_text().splitlines()
-(scratch / "bad_identity_config").write_text("\n".join(
-    "  IdentityFile " + str(scratch / "wrong") if line.startswith("  IdentityFile ") else line
-    for line in config) + "\n")
-alias = next(line.split()[-1] for line in config if line.startswith("  HostKeyAlias "))
-key = " ".join((scratch / "wrong.pub").read_text().split()[:2])
-(scratch / "bad_known_hosts").write_text(alias + " " + key + "\n")
-(scratch / "bad_host_config").write_text("\n".join(
-    "  UserKnownHostsFile " + str(scratch / "bad_known_hosts") if line.startswith("  UserKnownHostsFile ") else line
-    for line in config) + "\n")
-PY
+config=.runraft/instances/runraft/ssh_config
+sed "s|^  IdentityFile .*|  IdentityFile $scratch/wrong|" "$config" > "$scratch/bad_identity_config"
+alias=$(awk '/^  HostKeyAlias /{print $2}' "$config")
+echo "$alias $(cut -d' ' -f1,2 "$scratch/wrong.pub")" > "$scratch/bad_known_hosts"
+sed "s|^  UserKnownHostsFile .*|  UserKnownHostsFile $scratch/bad_known_hosts|" "$config" > "$scratch/bad_host_config"
 if timeout 40s ssh -n -F "$scratch/bad_identity_config" runraft true </dev/null >"$scratch/auth.log" 2>&1; then
   echo "Unauthorized SSH key accepted"; exit 1
 fi

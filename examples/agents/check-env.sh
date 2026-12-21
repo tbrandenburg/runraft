@@ -6,7 +6,6 @@ test -d "$RUNRAFT_AGENT_OUTPUT"
 test -n "$RUNRAFT_AGENT_MODEL"
 case "$RUNRAFT_AGENT_MODE" in synthetic|live) ;; *) exit 2 ;; esac
 command -v task >/dev/null
-command -v python3 >/dev/null
 command -v ssh >/dev/null
 command -v git >/dev/null
 test -z "${OPENAI_API_KEY:-}"

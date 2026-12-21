@@ -10,7 +10,7 @@ out="$RUNRAFT_AGENT_OUTPUT"
 test -z "${OPENAI_API_KEY:-}"
 test -z "${GITHUB_COPILOT_OAUTH_TOKEN:-}"
 # Controller monotonic clock records overlap independently of VM clocks.
-python3 -c 'import time; print(time.monotonic())' >"$out/$name.start"
+cut -d' ' -f1 /proc/uptime >"$out/$name.start"
 if [[ "$RUNRAFT_AGENT_MODE" = synthetic ]]; then
   # Deterministic work stands in for inference. Do not call a model provider.
   task exec NAME="$name" -- bash -c '
@@ -47,5 +47,5 @@ task exec NAME="$name" -- bash -c '
   git diff --cached --binary --no-ext-diff HEAD
 ' </dev/null >"$out/$name.patch.tmp"
 mv "$out/$name.patch.tmp" "$out/$name.patch"
-python3 -c 'import time; print(time.monotonic())' >"$out/$name.end"
+cut -d' ' -f1 /proc/uptime >"$out/$name.end"
 echo "PATCH_PASS: $name"

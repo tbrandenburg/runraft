@@ -30,14 +30,14 @@ separately. A trusted checkout makes remote execution possible, not mandatory.
 For a suite that needs a clean Ubuntu environment, use the remote worker:
 
 ```sh
-runraft run -- python3 -m unittest discover -s tests
+runraft run -- sh tests/check.sh
 ```
 
 For a quick unit check with everything available locally, run the project's
 command directly. Starting a worker would take longer than the check.
 
 ```sh
-python3 -m unittest tests.test_parser
+sh tests/check.sh
 ```
 
 Use the project's actual test command. Keep it unchanged for local checks.

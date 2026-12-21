@@ -21,27 +21,19 @@ for checkout in a b; do
 done
 (cd "$scratch/a" && task up TIMEOUT=8)
 (cd "$scratch/b" && task up TIMEOUT=8)
-python3 - "$scratch" <<'PY'
-import json
-from pathlib import Path
-import sys
-root = Path(sys.argv[1])
-a, b = [root / n / ".runraft" / "instances" / "runraft" for n in ("a", "b")]
-metadata = [json.loads((d / "endpoint.json").read_text()) for d in (a, b)]
-for field in ("session", "run_id", "host", "host_key"):
-    assert metadata[0][field] != metadata[1][field], f"Shared {field}"
-assert (a / "id_ed25519.pub").read_text() != (b / "id_ed25519.pub").read_text()
-for target, other in ((a, b), (b, a)):
-    config = (target / "ssh_config").read_text().splitlines()
-    # Use the correct target identity/pin, but only the other session's key.
-    # Direct SSH never shares Ansible's control socket.
-    (target / "cross_config").write_text("\n".join(
-        '  IdentityFile "' + str(other / "id_ed25519") + '"' if line.startswith("  IdentityFile ") else line
-        for line in config) + "\n")
-    (target / "cross_config").chmod(0o600)
-print("Distinct run IDs, endpoint identities, host keys and controller keys verified")
-PY
-marker="/tmp/runraft-isolation-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+a=$scratch/a/.runraft/instances/runraft
+b=$scratch/b/.runraft/instances/runraft
+for field in session run_id host host_key; do
+  test "$(jq -er ".$field" "$a/endpoint.json")" != "$(jq -er ".$field" "$b/endpoint.json")" || { echo "Shared $field" >&2; exit 1; }
+done
+if cmp -s "$a/id_ed25519.pub" "$b/id_ed25519.pub"; then echo "Shared controller key" >&2; exit 1; fi
+# Use the correct target identity/pin, but only the other session's key.
+# Direct SSH never shares Ansible's control socket.
+sed "s|^  IdentityFile .*|  IdentityFile \"$b/id_ed25519\"|" "$a/ssh_config" > "$a/cross_config"
+sed "s|^  IdentityFile .*|  IdentityFile \"$a/id_ed25519\"|" "$b/ssh_config" > "$b/cross_config"
+chmod 600 "$a/cross_config" "$b/cross_config"
+echo "Distinct run IDs, endpoint identities, host keys and controller keys verified"
+marker="/tmp/runraft-isolation-$(uuidgen | tr -d -)"
 for checkout in a b; do
   config="$scratch/$checkout/.runraft/instances/runraft/ssh_config"
   ssh -n -F "$config" runraft "test ! -e '$marker' && printf '%s' '$checkout' > '$marker'" </dev/null
