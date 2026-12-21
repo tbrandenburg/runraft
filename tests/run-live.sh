@@ -97,6 +97,7 @@ reuse=yes
 step=nested
 # Nested directory, streams and intentional failure.
 mkdir "nested dir"
+echo nested > "nested dir/input"
 cd "nested dir"
 code=0
 runraft run -- sh -ec '
