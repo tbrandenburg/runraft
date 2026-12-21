@@ -5,6 +5,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 source "$(dirname "$0")/onboarding.sh"
 readme_check README.md
+sed 's/^runraft trust$/runraft trust  # review first/' README.md > "$tmp/comment.md"
+readme_check "$tmp/comment.md"
+for bad in 'runraft trusted-broken' 'runraft trust --extra' 'runraft trust#suffix'; do
+  sed "0,/^runraft trust$/s/^runraft trust$/$bad/" README.md > "$tmp/bad.md"
+  if readme_check "$tmp/bad.md" 2>/dev/null; then exit 1; fi
+done
+echo "PASS: exact quick-start commands with optional trailing comments"
 repo="$tmp/controller"
 export HOME="$tmp/home" WORKER="$tmp/worker"
 export PATH="$tmp:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
@@ -128,6 +135,31 @@ code=0
   "it's" 'a b' '' '$(false)' '--flag' >"$tmp/out" 2>"$tmp/err" || code=$?
 [[ $code == 42 && $(cat "$tmp/out") == $'first\n'"<it's><a b><><\$(false)><--flag>" ]]
 grep -qx marker "$tmp/err"
+# Hold the only workspace lock and wait for the CLI to reach flock after preflight.
+locks=("$XDG_CACHE_HOME"/runraft/*.lock)
+[[ ${#locks[@]} == 1 && -f ${locks[0]} ]]
+exec 9<"${locks[0]}"
+flock -x 9
+"$cli" run -- true 9<&- 2>"$tmp/queued" &
+queued=$!
+waiting() {
+  local fd
+  for fd in /proc/"$queued"/fd/*; do
+    if [[ $fd -ef ${locks[0]} ]]; then return 0; fi
+  done
+  return 1
+}
+for _ in {1..200}; do waiting && break; sleep .05; done
+waiting
+"$cli" untrust
+exec 9<&-
+if wait "$queued"; then exit 1; fi
+grep -q 'untrusted workspace' "$tmp/queued"
+if grep -q 'Preparing worker' "$tmp/queued"; then exit 1; fi
+[[ $(cat "$WORKER/events") == $'sync\nexec' ]]
+"$cli" trust
+echo "PASS: queued command denied before worker preparation and sync"
+
 for mode in unknown cancelled; do
   if FAKE_STATUS="$mode" "$cli" run -- true; then exit 1; fi
 done
