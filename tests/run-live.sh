@@ -15,6 +15,7 @@ report() {
   rm -rf "$tmp"
 }
 trap report EXIT
+trap 'echo "run-live: line $LINENO failed: $BASH_COMMAND" >&2' ERR
 [[ ! -e "$state" ]]
 step=install
 t_start=$(mono)
