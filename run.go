@@ -48,6 +48,20 @@ func run(root string, args []string) error {
 		return err
 	}
 
+	// Trust can change while queued or while a worker is starting.
+	recheck := func() error {
+		current, err := workspace.Open(".", root)
+		if err != nil {
+			return err
+		}
+		if *current != *ws {
+			return fmt.Errorf("workspace changed during preparation; retry the command")
+		}
+		return nil
+	}
+	if err := recheck(); err != nil {
+		return err
+	}
 	fmt.Fprintf(os.Stderr, "Preparing worker %s (reusing it if ready, otherwise starting one)...\n", name)
 	m := instances.New(root)
 	m.Out = os.Stderr
@@ -58,6 +72,9 @@ func run(root string, args []string) error {
 		return fmt.Errorf("prepare worker: %w", err)
 	}
 	instance := filepath.Join(root, ".runraft", "instances", name)
+	if err := recheck(); err != nil {
+		return err
+	}
 	count, err := ws.Sync(instance)
 	if err != nil {
 		return err

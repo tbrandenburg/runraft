@@ -8,12 +8,19 @@ RUN_CMD=(sh tests/check.sh)
 mono() { awk '{print $1}' /proc/uptime; }
 elapsed() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
 
-# The quick-start commands must stay in the README, in this order, as line starts.
+# The quick-start commands must match in order, ignoring whitespace and trailing comments.
 readme_check() {
   local readme=${1:-README.md} from=1 line cmd
   for cmd in 'task install' 'export PATH="$HOME/.local/bin:$PATH"' 'runraft trust' \
     "runraft run -- ${RUN_CMD[*]}" 'runraft down' 'runraft untrust' 'runraft skill'; do
-    line=$(awk -v from="$from" -v cmd="$cmd" 'NR >= from && index($0, cmd) == 1 { print NR; exit }' "$readme")
+    line=$(awk -v from="$from" -v cmd="$cmd" '
+      /^## / { quick = ($0 == "## Quick start"); next }
+      quick && NR >= from {
+        sub(/[[:space:]]+#.*/, "")
+        sub(/^[[:space:]]+/, "")
+        sub(/[[:space:]]+$/, "")
+        if ($0 == cmd) { print NR; exit }
+      }' "$readme")
     if [[ -z $line ]]; then echo "README quick start is missing or reordered at: $cmd" >&2; return 1; fi
     from=$((line + 1))
   done
